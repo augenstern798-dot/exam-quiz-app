@@ -23,10 +23,13 @@ jobs:
           distribution: temurin
           java-version: 17
 
-      - name: Install dependencies & build Android APK
+      - name: Prepare www folder & build Android APK
         run: |
+          rm -rf www
+          mkdir -p www
+          cp index.html styles.css app.js questions.js courses.js manifest.json sw.js icon.svg icon-192.png icon-512.png www/
           npm install
-          npx cap add android || true
+          npx cap add android
           npx cap sync android
           cd android
           chmod +x gradlew

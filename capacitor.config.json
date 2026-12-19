@@ -1,8 +1,7 @@
 {
   "appId": "com.xidian.examquiz",
   "appName": "期末全科刷题宝",
-  "webDir": ".",
-  "bundledWebRuntime": false,
+  "webDir": "www",
   "server": {
     "androidScheme": "https"
   }
