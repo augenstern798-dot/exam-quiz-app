@@ -3,6 +3,8 @@
   "appName": "期末全科刷题宝",
   "webDir": "www",
   "server": {
+    "url": "https://augenstern798-dot.github.io/exam-quiz-app/",
+    "cleartext": false,
     "androidScheme": "https"
   }
 }
