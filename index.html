@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>期末全科刷题宝</title>
+  <meta name="theme-color" content="#2563eb" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="期末刷题宝" />
+  <link rel="manifest" href="manifest.json" />
+  <link rel="icon" type="image/png" href="icon-192.png" />
+  <link rel="apple-touch-icon" href="icon-192.png" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand" id="goCourses" role="button" tabindex="0">
+        <span class="brand-icon">📚</span>
+        <div class="brand-text">
+          <div class="brand-title" id="headerTitle">期末全科刷题宝</div>
+          <div class="brand-sub" id="headerSub">多科目 · 独立错题本 · 手机舒适自适应</div>
+        </div>
+      </div>
+
+      <nav class="nav-tabs" id="desktopNav" aria-label="主导航">
+        <button class="nav-tab active" data-view="courses">科目列表</button>
+        <button class="nav-tab" data-view="home" data-course-only>科目概览</button>
+        <button class="nav-tab" data-view="topic" data-course-only>专题练习</button>
+        <button class="nav-tab" data-view="exam" data-course-only>整套模考</button>
+        <button class="nav-tab" data-view="mistakes" data-course-only>
+          错题本 <span class="badge-count" id="mistakeBadge">0</span>
+        </button>
+      </nav>
+
+      <div class="topbar-right">
+        <button class="profile-btn" id="profileBtn" title="切换或管理个人专属错题本档案">
+          👤 <span id="profileNameLabel">默认档案</span>
+        </button>
+        <button class="theme-btn" id="themeToggle" title="切换深色/浅色主题">🌙</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container" id="app"></main>
+
+  <!-- 手机端底部单手导航栏 -->
+  <nav class="bottom-nav" id="mobileNav" aria-label="手机底部导航">
+    <button class="bnav-btn active" data-view="courses">
+      <span class="bnav-icon">🏠</span><span>科目</span>
+    </button>
+    <button class="bnav-btn" data-view="topic" data-course-only>
+      <span class="bnav-icon">🎯</span><span>专题</span>
+    </button>
+    <button class="bnav-btn" data-view="exam" data-course-only>
+      <span class="bnav-icon">📝</span><span>模考</span>
+    </button>
+    <button class="bnav-btn" data-view="mistakes" data-course-only>
+      <span class="bnav-icon">📕</span><span>错题</span>
+      <span class="bnav-badge" id="mobileMistakeBadge"></span>
+    </button>
+  </nav>
+
+  <!-- 个人专属档案弹窗 -->
+  <div class="modal-backdrop" id="profileModal" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="profileModalTitle">
+      <div class="modal-head">
+        <h3 id="profileModalTitle">👤 个人专属学习档案</h3>
+        <button class="modal-close" id="closeProfileModal" aria-label="关闭">✕</button>
+      </div>
+      <p class="topic-meta" style="margin-bottom:12px;">
+        不同手机/电脑访问本 App 时数据<strong>天然完全隔离</strong>；若共用同一台设备，在这里新建并切换各自昵称，即可拥有互不干扰的<strong>全科目专属错题本</strong>！
+      </p>
+
+      <div class="profile-list" id="profileList"></div>
+
+      <form class="profile-create" id="createProfileForm">
+        <input type="text" id="newProfileInput" maxlength="20" placeholder="输入昵称/学号后4位新建档案" required />
+        <button type="submit" class="btn btn-primary">新建并切换</button>
+      </form>
+
+      <div class="profile-backup">
+        <button class="btn" id="exportDataBtn" type="button">📤 导出备份</button>
+        <label class="btn" style="cursor:pointer;">
+          📥 导入备份
+          <input type="file" id="importDataInput" accept=".json,application/json" hidden />
+        </label>
+      </div>
+    </div>
+  </div>
+
+  <footer class="footer">
+    <div>🔒 每位用户的错题本与进度均按「个人档案 + 科目」独立保存，绝不混在一起</div>
+  </footer>
+
+  <!-- 题库与科目注册（以后新增科目只需在此追加对应的 <script>） -->
+  <script src="questions.js"></script>
+  <script src="courses.js"></script>
+  <script src="app.js"></script>
+  <script>
+    if ("serviceWorker" in navigator) {
+      window.addEventListener("load", () => {
+        navigator.serviceWorker.register("./sw.js").catch(() => {});
+      });
+    }
+  </script>
+</body>
+</html>
