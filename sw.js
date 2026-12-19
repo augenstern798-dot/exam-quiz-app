@@ -1,5 +1,5 @@
 // 期末全科刷题宝 Service Worker（多科目版 v3）
-const CACHE_NAME = "exam-quiz-pwa-v3";
+const CACHE_NAME = "exam-quiz-pwa-v4";
 const ASSETS = [
   "./",
   "./index.html",

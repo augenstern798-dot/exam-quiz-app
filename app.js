@@ -121,6 +121,7 @@
   let view = "courses"; // courses | home | topic | exam | mistakes
   let currentTopic = "01";
   let currentDiff = "all";
+  let currentType = "all"; // all | single | judge
   let currentQIdx = 0;
 
   // Exam runtime
@@ -510,7 +511,8 @@
     return activeCourse.questions.filter(q => {
       const okTopic = currentTopic === "all" || q.topic === currentTopic;
       const okDiff = currentDiff === "all" || q.diff === currentDiff;
-      return okTopic && okDiff;
+      const okType = currentType === "all" || q.type === currentType;
+      return okTopic && okDiff && okType;
     });
   }
 
@@ -519,21 +521,34 @@
     if (currentQIdx >= list.length) currentQIdx = 0;
     const q = list[currentQIdx];
 
-    const topicTabs = [
-      `<button class="pill-btn ${currentTopic === "all" ? "active" : ""}" data-topic="all">全部 (${activeCourse.questions.length})</button>`,
-      ...activeCourse.topics.map(t => `<button class="pill-btn ${currentTopic === t.id ? "active" : ""}" data-topic="${t.id}">${t.id} ${escapeHtml(t.short)}</button>`)
+    const chapterOptions = [
+      `<option value="all" ${currentTopic === "all" ? "selected" : ""}>全部章节（共 ${activeCourse.questions.length} 题）</option>`,
+      ...activeCourse.topics.map(t => {
+        const qs = activeCourse.questions.filter(x => x.topic === t.id);
+        const done = qs.filter(x => state.topicAnswers[x.id]?.submitted).length;
+        return `<option value="${t.id}" ${currentTopic === t.id ? "selected" : ""}>${t.id} ${escapeHtml(t.title)}（${done}/${qs.length}）</option>`;
+      })
     ].join("");
 
-    const diffTabs = [
-      ["all", "全部"],
-      ["easy", "🟢 简单"],
-      ["medium", "🟡 中档"],
-      ["hard", "🔴 挑战"]
-    ].map(([val, label]) => `<button class="pill-btn ${currentDiff === val ? "active" : ""}" data-diff="${val}">${label}</button>`).join("");
+    const typeSeg = [
+      ["all", "全部题型"],
+      ["single", "单选"],
+      ["judge", "判断"]
+    ].map(([val, label]) => `<button class="seg-btn ${currentType === val ? "active" : ""}" data-type="${val}">${label}</button>`).join("");
+
+    const diffSeg = [
+      ["all", "全部难度", ""],
+      ["easy", "简单", "diff-easy"],
+      ["medium", "中档", "diff-medium"],
+      ["hard", "挑战", "diff-hard"]
+    ].map(([val, label, cls]) => `<button class="seg-btn ${currentDiff === val ? `active ${cls}` : ""}" data-diff="${val}">${label}</button>`).join("");
+
+    const doneInList = list.filter(item => state.topicAnswers[item.id]?.submitted).length;
+    const progressPct = list.length ? Math.round((doneInList / list.length) * 100) : 0;
 
     let bodyHtml = "";
     if (!q) {
-      bodyHtml = `<div class="card">当前筛选条件下暂无题目，请切换其他章节或难度。</div>`;
+      bodyHtml = `<div class="card" style="text-align:center;padding:36px 20px;">当前筛选条件下暂无题目，请切换其他章节、题型或难度。</div>`;
     } else {
       const rec = state.topicAnswers[q.id] || {};
       const submitted = !!rec.submitted;
@@ -553,7 +568,7 @@
 
       const explainHtml = submitted ? `
         <div class="explain-box ${isCorrect ? "ok" : "bad"}">
-          <div class="explain-title">${isCorrect ? "✅ 回答正确！" : `❌ 回答错误，正确答案：${q.type === "judge" ? q.options[q.answer] : LETTERS[q.answer]}`}</div>
+          <div class="explain-title">${isCorrect ? "🎉 回答正确！太棒了！" : `❌ 回答错误，正确答案：${q.type === "judge" ? q.options[q.answer] : LETTERS[q.answer]}`}</div>
           <div><strong>详细解析：</strong>${escapeHtml(q.explain)}</div>
           <div style="margin-top:6px;font-size:12.5px;color:var(--muted);">📌 对应位置：${escapeHtml(q.source)}</div>
         </div>
@@ -570,6 +585,13 @@
       bodyHtml = `
         <div class="quiz-layout">
           <div class="card q-card">
+            <div>
+              <div style="display:flex;justify-content:space-between;font-size:12px;font-weight:700;color:var(--muted);margin-bottom:5px;">
+                <span>本组进度 ${doneInList} / ${list.length} 题</span>
+                <span>${progressPct}%</span>
+              </div>
+              <div class="progress-track"><div class="progress-fill" style="width:${progressPct}%"></div></div>
+            </div>
             <div class="q-meta">
               <span class="tag tag-type">${q.type === "judge" ? "判断题" : "单选题"}</span>
               <span class="tag ${d.cls}">${d.label}</span>
@@ -586,14 +608,14 @@
               <div style="display:flex;gap:8px;">
                 ${submitted
                   ? `<button class="btn" id="redoQ">重做本题</button>`
-                  : `<button class="btn btn-primary" id="submitQ" ${choice === undefined ? "disabled" : ""}>提交本题</button>`
+                  : `<button class="btn btn-success" id="submitQ" ${choice === undefined ? "disabled" : ""}>提交本题 ✓</button>`
                 }
               </div>
             </div>
           </div>
 
           <aside class="card">
-            <div style="font-weight:700;font-size:14px;">答题卡（绿对 / 红错）</div>
+            <div style="font-weight:800;font-size:14px;">答题卡（绿对 / 红错）</div>
             <div class="sheet-grid">${sheetHtml}</div>
             <button class="btn" id="resetTopic" style="width:100%;margin-top:6px;">重置当前筛选记录</button>
           </aside>
@@ -602,13 +624,25 @@
     }
 
     $app.innerHTML = `
-      <div class="scroll-row" style="margin-bottom:8px;">${topicTabs}</div>
-      <div class="scroll-row" style="margin-bottom:14px;">${diffTabs}</div>
+      <div class="card filter-panel">
+        <div class="chapter-picker">
+          <select class="chapter-select" id="chapterSelect" aria-label="选择章节">${chapterOptions}</select>
+        </div>
+        <div class="seg-wrap">
+          <div class="seg-group" aria-label="筛选题型">${typeSeg}</div>
+          <div class="seg-group" aria-label="筛选难度">${diffSeg}</div>
+        </div>
+      </div>
       ${bodyHtml}
     `;
 
-    document.querySelectorAll("[data-topic]").forEach(b => {
-      b.onclick = () => { currentTopic = b.dataset.topic; currentQIdx = 0; renderTopic(); };
+    document.getElementById("chapterSelect").onchange = (e) => {
+      currentTopic = e.target.value;
+      currentQIdx = 0;
+      renderTopic();
+    };
+    document.querySelectorAll("[data-type]").forEach(b => {
+      b.onclick = () => { currentType = b.dataset.type; currentQIdx = 0; renderTopic(); };
     });
     document.querySelectorAll("[data-diff]").forEach(b => {
       b.onclick = () => { currentDiff = b.dataset.diff; currentQIdx = 0; renderTopic(); };
