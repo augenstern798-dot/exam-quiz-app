@@ -124,6 +124,40 @@
   let currentType = "all"; // all | single | judge
   let currentQIdx = 0;
 
+  // Gamification state (per profile, stored cleanly in localStorage)
+  const META_PREFIX = "xidian_exam_meta_v5::";
+  const DAILY_GOAL = 20;
+  function todayKey() {
+    const d = new Date();
+    return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
+  }
+  function loadMeta(profileId) {
+    try {
+      const raw = localStorage.getItem(META_PREFIX + profileId);
+      if (raw) {
+        const m = JSON.parse(raw);
+        if (m.date !== todayKey()) { m.date = todayKey(); m.todayCount = 0; }
+        return m;
+      }
+    } catch (_) {}
+    return { date: todayKey(), todayCount: 0, streak: 0, bestStreak: 0 };
+  }
+  function saveMeta() {
+    try { localStorage.setItem(META_PREFIX + registry.activeId, JSON.stringify(meta)); } catch (_) {}
+  }
+  let meta = loadMeta(registry.activeId);
+  function recordAnswerStats(isCorrect) {
+    if (meta.date !== todayKey()) { meta.date = todayKey(); meta.todayCount = 0; }
+    meta.todayCount += 1;
+    if (isCorrect) {
+      meta.streak += 1;
+      if (meta.streak > meta.bestStreak) meta.bestStreak = meta.streak;
+    } else {
+      meta.streak = 0;
+    }
+    saveMeta();
+  }
+
   // Exam runtime
   let activePaper = null;
   let examAnswers = {};
@@ -245,6 +279,7 @@
     stopTimer();
     registry.activeId = profileId;
     saveRegistry();
+    meta = loadMeta(profileId);
     if (activeCourse) state = loadCourseData(profileId, activeCourse.id);
     activePaper = null;
     examAnswers = {};
@@ -405,11 +440,27 @@
       `;
     }).join("");
 
+    const dailyPct = Math.min(100, Math.round((meta.todayCount / DAILY_GOAL) * 100));
+    const dailyDone = meta.todayCount >= DAILY_GOAL;
+
     $app.innerHTML = `
       <section class="hero">
         <h1>📚 期末全科刷题宝</h1>
         <p>当前档案：<strong>「${escapeHtml(prof.name)}」</strong>（每科拥有独立错题本与进度，与其他用户完全隔离）。点击下方科目直接开始刷题！</p>
       </section>
+
+      <div class="card daily-card">
+        <div class="daily-info">
+          <div class="daily-title">
+            <span>🎯 今日刷题目标：${meta.todayCount} / ${DAILY_GOAL} 题</span>
+            <span class="${dailyDone ? "daily-goal-done" : "topic-meta"}">${dailyDone ? "已达成 🎉" : `还差 ${DAILY_GOAL - meta.todayCount} 题`}</span>
+          </div>
+          <div class="progress-track"><div class="progress-fill" style="width:${dailyPct}%"></div></div>
+        </div>
+        <div class="streak-pill ${meta.streak >= 3 ? "hot" : ""}">
+          🔥 连对 ${meta.streak}
+        </div>
+      </div>
 
       <h2 class="section-title" style="margin-top:4px;">选择复习科目</h2>
       <div class="grid-2">
@@ -592,10 +643,13 @@
               </div>
               <div class="progress-track"><div class="progress-fill" style="width:${progressPct}%"></div></div>
             </div>
-            <div class="q-meta">
-              <span class="tag tag-type">${q.type === "judge" ? "判断题" : "单选题"}</span>
-              <span class="tag ${d.cls}">${d.label}</span>
-              <span>第 ${currentQIdx + 1} / ${list.length} 题</span>
+            <div class="q-meta" style="justify-content:space-between;">
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                <span class="tag tag-type">${q.type === "judge" ? "判断题" : "单选题"}</span>
+                <span class="tag ${d.cls}">${d.label}</span>
+                <span>第 ${currentQIdx + 1} / ${list.length} 题</span>
+              </div>
+              <span class="streak-pill ${meta.streak >= 3 ? "hot" : ""}" style="padding:2px 10px;font-size:12px;">🔥 ${meta.streak}</span>
             </div>
             <div class="q-stem">${escapeHtml(q.stem)}</div>
             <div class="options">${optionsHtml}</div>
@@ -663,7 +717,9 @@
         if (!rec || rec.choice === undefined) return;
         rec.submitted = true;
         saveCourseData();
-        recordMistake(q.id, rec.choice === q.answer);
+        const isOk = rec.choice === q.answer;
+        recordMistake(q.id, isOk);
+        recordAnswerStats(isOk);
         renderTopic();
       };
     }
