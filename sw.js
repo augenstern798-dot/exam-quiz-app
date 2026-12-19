@@ -1,10 +1,11 @@
-// 期末全科刷题宝 Service Worker（多科目版 v3）
-const CACHE_NAME = "exam-quiz-pwa-v5";
+// 期末全科刷题宝 Service Worker（v6：6 大题型 204 题 + unslop 极简 UI）
+const CACHE_NAME = "exam-quiz-pwa-v6";
 const ASSETS = [
   "./",
   "./index.html",
   "./styles.css",
   "./questions.js",
+  "./questions_extra.js",
   "./courses.js",
   "./app.js",
   "./manifest.json",
@@ -14,19 +15,13 @@ const ASSETS = [
 ];
 
 self.addEventListener("install", (event) => {
-  event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(ASSETS))
-  );
+  event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.addAll(ASSETS)));
   self.skipWaiting();
 });
 
 self.addEventListener("activate", (event) => {
   event.waitUntil(
-    caches.keys().then((keys) =>
-      Promise.all(
-        keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k))
-      )
-    )
+    caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k))))
   );
   self.clients.claim();
 });
