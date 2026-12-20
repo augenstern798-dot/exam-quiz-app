@@ -75,5 +75,6 @@ const COURSES = [
     topics: TOPICS,
     questions: DB_ALL_QUESTIONS,
     examPapers: DB_FULL_PAPERS
-  }
+  },
+  FA_COURSE
 ];

@@ -7,6 +7,9 @@
   const TYPE_MAP = {
     single: { label: "选择题", short: "单选" },
     judge: { label: "判断题", short: "判断" },
+    journal: { label: "会计分录", short: "分录" },
+    calc: { label: "计算题", short: "计算" },
+    case: { label: "综合案例", short: "案例" },
     ra: { label: "关系代数", short: "关系代数" },
     sql: { label: "SQL 编写", short: "SQL" },
     short: { label: "简答题", short: "简答" },
@@ -20,7 +23,7 @@
   };
 
   const LETTERS = ["A", "B", "C", "D"];
-  const isSubjective = (q) => q.type === "ra" || q.type === "sql" || q.type === "short" || q.type === "design";
+  const isSubjective = (q) => !["single", "judge"].includes(q.type);
 
   function emptyCourseData() {
     return {
@@ -79,6 +82,8 @@
 
   // Exam state
   let activePaper = null;
+  const findQuestion = id => activeCourse.questions.find(q => q.id === id)
+    || activeCourse.quizQuestions?.find(q => q.id === id);
   let examAnswers = {};   // { qid: number | string }
   let examSelfGrade = {}; // { qid: boolean }
   let examSubmitted = false;
@@ -183,7 +188,11 @@
       view = "courses";
     } else {
       if (!activeCourse) return navigate("courses");
-      if (view === "exam" && activePaper && !examSubmitted && target !== "exam") stopTimer();
+      if (["exam", "quiz"].includes(view) && activePaper && target !== view) {
+        if (!examSubmitted && !confirm("离开将结束本次答题，确定继续吗？")) return;
+        stopTimer();
+        activePaper = null;
+      }
       view = target;
     }
     setActiveTab(view);
@@ -197,7 +206,7 @@
     if (view === "courses") renderCourses();
     else if (view === "home") renderHome();
     else if (view === "topic") renderTopic();
-    else if (view === "exam") renderExam();
+    else if (view === "exam" || view === "quiz") renderExam();
     else if (view === "mistakes") renderMistakes();
   }
 
@@ -212,7 +221,7 @@
         <div class="card clickable" data-enter-course="${c.id}">
           <div class="row-between">
             <div class="course-monogram">${escapeHtml(c.icon)}</div>
-            <span class="tag tag-type">${total} 题 · ${c.examPapers.length} 套全真卷</span>
+            <span class="tag tag-type">${total} 题 · ${c.examPapers.length} 套模拟卷${c.quizPapers ? ` + ${c.quizPapers.length} 套小测` : ""}</span>
           </div>
           <div class="course-title">${escapeHtml(c.title)}</div>
           <div class="course-sub">${escapeHtml(c.subtitle)}</div>
@@ -278,7 +287,7 @@
         <p>${escapeHtml(activeCourse.desc)}</p>
       </div>
       <div class="stats-strip">
-        <div class="stat-box"><div class="stat-val">${total}</div><div class="stat-label">总题量（6大题型）</div></div>
+        <div class="stat-box"><div class="stat-val">${total}</div><div class="stat-label">专题题量</div></div>
         <div class="stat-box"><div class="stat-val">${done}</div><div class="stat-label">已练习</div></div>
         <div class="stat-box"><div class="stat-val">${acc}%</div><div class="stat-label">掌握率</div></div>
         <div class="stat-box"><div class="stat-val" style="color:var(--bad);">${state.mistakes.length}</div><div class="stat-label">待复习错题</div></div>
@@ -286,19 +295,26 @@
       <div class="grid-2">
         <div class="card clickable" id="startTopicMode">
           <div style="font-size:17px;font-weight:700;">专题练习</div>
-          <div class="muted" style="margin-top:6px;">按章节、题型（单选/判断/关系代数/SQL/简答/设计）与难度自由筛选，每题提交即看解析与踩分点。</div>
+          <div class="muted" style="margin-top:6px;">按章节、题型与难度自由筛选，每题提交即看解析与踩分点。</div>
         </div>
         <div class="card clickable" id="startExamMode">
           <div style="font-size:17px;font-weight:700;">整套模考</div>
-          <div class="muted" style="margin-top:6px;">严格复刻期末 6 大题型结构，作答过程不显示答案，交卷后统一出分与复盘。</div>
+          <div class="muted" style="margin-top:6px;">按套练习六类题型，作答过程不显示答案，交卷后统一出分与复盘。</div>
         </div>
       </div>
+      ${activeCourse.quizPapers ? `
+        <button class="card clickable quiz-entry" id="startQuizMode">
+          <span class="tag tag-type">Module 4 · Long-Term Debt</span>
+          <strong>第四章英文小测 →</strong>
+          <span class="muted">5 套独立卷 · 每套 5 道选择 + 10 道判断 · 已完成 ${activeCourse.quizPapers.filter(p => state.examHistory[p.id]).length}/5</span>
+        </button>` : ""}
       <div class="section-title">按章节专题进入</div>
       <div class="grid-3">${topicCards}</div>
     `;
 
     document.getElementById("backToCourses").onclick = () => navigate("courses");
     document.getElementById("startTopicMode").onclick = () => navigate("topic");
+    document.getElementById("startQuizMode")?.addEventListener("click", () => navigate("quiz"));
     document.getElementById("startExamMode").onclick = () => navigate("exam");
     document.querySelectorAll("[data-open-topic]").forEach(el => {
       el.onclick = () => {
@@ -350,7 +366,7 @@
     const placeholder = q.type === "ra" ? "在此输入你的关系代数表达式（如 π_{Sno}(σ_{Cno='2'}(SC))）..."
       : q.type === "sql" ? "在此编写 SQL 语句..."
       : q.type === "design" ? "在此写出关系模式、主码（加下划线说明）及外码..."
-      : "在此输入你的简答要点...";
+      : "在此输入答案、分录或计算过程...";
 
     const reveal = submitted ? `
       <div class="explain-box ${rec.selfOk === true ? "ok" : rec.selfOk === false ? "bad" : ""}">
@@ -387,8 +403,10 @@
     ].join("");
 
     const typeSeg = [
-      ["all", "全部题型"], ["single", "单选"], ["judge", "判断"],
-      ["ra", "关系代数"], ["sql", "SQL"], ["short", "简答"], ["design", "设计"]
+      ["all", "全部题型"],
+      ...Object.entries(TYPE_MAP)
+        .filter(([type]) => activeCourse.questions.some(q => q.type === type))
+        .map(([type, info]) => [type, info.short])
     ].map(([v, l]) => `<button class="seg-btn ${currentType === v ? "active" : ""}" data-type="${v}">${l}</button>`).join("");
 
     const diffSeg = [
@@ -532,7 +550,7 @@
   }
 
   function submitExam() {
-    const qs = activePaper.questionIds.map(id => activeCourse.questions.find(q => q.id === id)).filter(Boolean);
+    const qs = activePaper.questionIds.map(findQuestion).filter(Boolean);
     const unanswered = qs.filter(q => examAnswers[q.id] === undefined || examAnswers[q.id] === "").length;
     if (unanswered > 0 && !confirm(`还有 ${unanswered} 题未作答，确定交卷并查看全部答案与解析吗？`)) return;
     stopTimer();
@@ -555,7 +573,8 @@
 
   function renderExam() {
     if (!activePaper) {
-      const cards = activeCourse.examPapers.map(p => {
+      const papers = view === "quiz" ? activeCourse.quizPapers : activeCourse.examPapers;
+      const cards = papers.map(p => {
         const hist = state.examHistory[p.id];
         return `
           <div class="card clickable" data-paper="${p.id}">
@@ -572,18 +591,18 @@
       }).join("");
       $app.innerHTML = `
         <div class="page-header">
-          <h1>整套模考（6 大题型全真结构）</h1>
-          <p>作答过程不显示答案；交卷后客观题自动判分，主观题对照标准答案与踩分点自评。</p>
+          <h1>${view === "quiz" ? "第四章英文小测 · Long-Term Debt" : "整套模考（6 大题型）"}</h1>
+          <p>${view === "quiz" ? "Choose one answer per question. Submit to view your score and explanations." : "交卷后客观题自动判分，主观题对照标准答案与踩分点自评。"}</p>
         </div>
         <div class="grid-3">${cards}</div>
       `;
       document.querySelectorAll("[data-paper]").forEach(el => {
-        el.onclick = () => startPaper(activeCourse.examPapers.find(p => p.id === el.dataset.paper));
+        el.onclick = () => startPaper(papers.find(p => p.id === el.dataset.paper));
       });
       return;
     }
 
-    const qs = activePaper.questionIds.map(id => activeCourse.questions.find(q => q.id === id)).filter(Boolean);
+    const qs = activePaper.questionIds.map(findQuestion).filter(Boolean);
 
     if (examSubmitted) {
       let objCorrect = 0, objTotal = 0;
@@ -643,7 +662,7 @@
             <div>
               <div class="muted">${escapeHtml(activePaper.title)} · 交卷复盘</div>
               <div class="score-big">${objTotal ? Math.round((objCorrect / objTotal) * 100) : 0}<span style="font-size:16px;color:var(--muted);font-weight:600;">% 客观题正确率</span></div>
-              <div class="muted" style="margin-top:4px;">客观题答对 ${objCorrect}/${objTotal} · 主观题共 ${qs.length - objTotal} 题（请在下方对照标准答案自评）</div>
+              <div class="muted" style="margin-top:4px;">客观题答对 ${objCorrect}/${objTotal}${qs.length > objTotal ? ` · 主观题共 ${qs.length - objTotal} 题（请在下方对照标准答案自评）` : ""}</div>
             </div>
             <div style="display:flex;gap:8px;">
               <button class="btn" id="backPapers">返回选卷</button>
@@ -731,7 +750,7 @@
 
   // ==================== MISTAKES ====================
   function renderMistakes() {
-    const qs = state.mistakes.map(id => activeCourse.questions.find(q => q.id === id)).filter(Boolean);
+    const qs = state.mistakes.map(findQuestion).filter(Boolean);
     if (!qs.length) {
       $app.innerHTML = `
         <div class="card" style="text-align:center;padding:42px 20px;">
@@ -808,5 +827,6 @@
   };
 
   applyTheme();
-  render();
+  if (location.hash === "#fa-module-4") openCourse("fa", "quiz");
+  else render();
 })();

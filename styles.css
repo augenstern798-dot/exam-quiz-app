@@ -700,3 +700,16 @@ body {
     display: none;
   }
 }
+
+.quiz-entry {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+  width: 100%;
+  margin-top: 16px;
+  font: inherit;
+  text-align: left;
+  color: inherit;
+  border-left: 4px solid var(--accent);
+}
+.quiz-entry strong { font-size: 18px; }
