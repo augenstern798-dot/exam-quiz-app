@@ -205,7 +205,7 @@ const FA_COURSE = {
   icon: "FA",
   title: "财务会计",
   subtitle: "Financial Accounting · Modules 1–5",
-  desc: "70 道双语期末练习 · 第四章另设 5 套英文小测（75 题）",
+  desc: "182 道专题练习（含 42 道例题精讲、70 道变式追问） · 第四章另设 5 套英文小测（75 题）",
   topics: [
     { id: "01", title: "会计信息系统", short: "会计信息系统", desc: "Accounting Information Systems" },
     { id: "02", title: "现金与内部控制", short: "现金与内部控制", desc: "Cash & Internal Control" },
@@ -213,7 +213,7 @@ const FA_COURSE = {
     { id: "04", title: "长期负债", short: "长期负债", desc: "Long-Term Debt" },
     { id: "05", title: "股东权益", short: "股东权益", desc: "Equity" }
   ],
-  questions: FA_QUESTIONS,
+  questions: [...FA_QUESTIONS, ...FA_PRACTICE],
   quizPapers: FA_QUIZZES.map(({ questions, ...paper }) => ({
     ...paper, questionIds: questions.map(q => q.id)
   })),

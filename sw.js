@@ -1,11 +1,12 @@
-// 期末全科刷题宝 Service Worker（v7：数据库与财务会计）
-const CACHE_NAME = "exam-quiz-pwa-v7";
+// 期末全科刷题宝 Service Worker（v8：数据库与财务会计）
+const CACHE_NAME = "exam-quiz-pwa-v8";
 const ASSETS = [
   "./",
   "./index.html",
   "./styles.css",
   "./questions.js",
   "./questions_extra.js",
+  "./accounting_practice.js",
   "./accounting.js",
   "./courses.js",
   "./app.js",

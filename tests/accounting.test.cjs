@@ -4,7 +4,8 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const path = require('node:path');
-const source = fs.readFileSync(path.join(__dirname, '..', 'accounting.js'), 'utf8');
+const source = ['accounting_practice.js', 'accounting.js']
+  .map(file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8')).join('\n');
 const fa = vm.runInNewContext(source + '\nFA_COURSE');
 
 test('five English-only tests, each with 5 MCQs and 10 true/false items', () => {
@@ -23,16 +24,16 @@ test('five English-only tests, each with 5 MCQs and 10 true/false items', () => 
   }
 });
 
-test('all questions have distinct IDs and valid answers, and appear on exactly one paper', () => {
+test('all questions have distinct IDs and valid answers, and preserve the original paper pools', () => {
   const all = [...fa.questions, ...fa.quizQuestions];
-  assert.equal(fa.questions.length, 70);
+  assert.equal(fa.questions.length, 182);
   assert.equal(new Set(all.map(q => q.id)).size, all.length);
   for (const q of all) {
     assert.ok(q.stem && q.explain && q.source, q.id);
     assert.ok(q.options ? q.options[q.answer] : q.modelAnswer, q.id);
     assert.ok(fa.topics.some(t => t.id === q.topic));
   }
-  for (const [papers, bank] of [[fa.examPapers, fa.questions], [fa.quizPapers, fa.quizQuestions]]) {
+  for (const [papers, bank] of [[fa.examPapers, fa.questions.filter(q => !q.section)], [fa.quizPapers, fa.quizQuestions]]) {
     const ids = papers.flatMap(p => [...p.questionIds]);
     assert.equal(ids.length, bank.length);
     assert.deepEqual(new Set(ids), new Set(bank.map(q => q.id)));
@@ -43,4 +44,29 @@ test('all questions have distinct IDs and valid answers, and appear on exactly o
     assert.equal(new Set(questions.map(q => q.type)).size, 6);
     assert.equal(new Set(questions.map(q => q.topic)).size, 5);
   }
+});
+
+test('new chapter exercises are self-contained and include the original explanations', () => {
+  const practice = fa.questions.filter(q => q.section);
+  assert.equal(practice.length, 112);
+  assert.equal(new Set(practice.map(q => q.stem)).size, 112);
+  [[8,12], [7,14], [8,14], [10,14], [9,16]].forEach(([cases, variations], i) => {
+    const group = practice.filter(q => Number(q.topic) === i + 1);
+    const worked = group.filter(q => q.type === 'worked');
+    assert.equal(worked.length, cases);
+    assert.equal(group.filter(q => q.type === 'followup').length, variations);
+    for (const q of group) {
+      assert.ok(q.explain.length > 75 && q.modelAnswer.length > 5, q.id);
+      assert.doesNotMatch(q.explain + q.stem, /<toggle|<callout|undefined|§/);
+      assert.ok(q.section.startsWith((i+1) + '.'));
+      if (q.type === 'followup') {
+        assert.equal(q.related, worked.find(item => item.section === q.section).explain);
+      }
+      for (const block of q.explain.split(/\n\n+/).filter(s => s.startsWith('|'))) {
+        const lines = block.split('\n');
+        assert.ok(lines.length >= 3 && lines[1].includes('---'), q.id);
+        assert.ok(lines.every(line => line.split('|').length === lines[0].split('|').length), q.id);
+      }
+    }
+  });
 });

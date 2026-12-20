@@ -27,7 +27,7 @@ jobs:
         run: |
           rm -rf www
           mkdir -p www
-          cp index.html styles.css app.js questions.js questions_extra.js accounting.js courses.js manifest.json sw.js icon.svg icon-192.png icon-512.png www/
+          cp index.html styles.css app.js questions.js questions_extra.js accounting_practice.js accounting.js courses.js manifest.json sw.js icon.svg icon-192.png icon-512.png www/
           npm install
           npx cap add android
           npx cap sync android

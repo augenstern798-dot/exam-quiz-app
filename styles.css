@@ -713,3 +713,18 @@ body {
   border-left: 4px solid var(--accent);
 }
 .quiz-entry strong { font-size: 18px; }
+
+.practice-links { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 14px; }
+.practice-links .btn { flex: 1 1 150px; }
+.q-card { min-width: 0; scroll-margin-top: 84px; overflow-wrap: anywhere; }
+.worked-solution { margin: 16px 0; color: var(--text); line-height: 1.8; }
+.worked-solution p { margin: 10px 0; white-space: pre-line; }
+.worked-solution details { border-top: 1px solid var(--border-strong); margin-top: 14px; }
+.worked-solution summary { cursor: pointer; color: var(--accent); font-weight: 650; padding: 10px 0; }
+.solution-table { overflow-x: auto; margin: 14px 0; border: 1px solid var(--border); border-radius: 10px; }
+.solution-table table { width: 100%; border-collapse: collapse; background: var(--surface); font-size: 14px; font-variant-numeric: tabular-nums; }
+.solution-table th, .solution-table td { text-align: left; padding: 9px 12px; vertical-align: top; min-width: 7.5em; overflow-wrap: normal; }
+.solution-table th { background: var(--accent-soft); color: var(--accent); }
+.solution-table td { border-top: 1px solid var(--border); }
+.solution-table tbody tr:nth-child(even) { background: var(--surface-2); }
+.quiz-layout > aside .sheet-grid { max-height: 52vh; overflow-y: auto; }

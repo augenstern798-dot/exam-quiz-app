@@ -5,6 +5,8 @@
   const THEME_KEY = "xidian_db_quiz_theme_v2";
 
   const TYPE_MAP = {
+    worked: { label: "例题精讲", short: "例题精讲" },
+    followup: { label: "变式追问", short: "变式追问" },
     single: { label: "选择题", short: "单选" },
     judge: { label: "判断题", short: "判断" },
     journal: { label: "会计分录", short: "分录" },
@@ -116,6 +118,31 @@
     return escapeHtml(str).replace(/&lt;u&gt;(.*?)&lt;\/u&gt;/g, "<u>$1</u>");
   }
 
+  // Only the small, trusted set of formatting marks used by the lesson data.
+  // Always escape the text before applying markup, including table cells.
+  function renderSolution(text) {
+    const inline = value => escapeHtml(value).replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>");
+    return text.split(/\n\n+/).map(block => {
+      if (!block.startsWith("|")) return `<p>${inline(block)}</p>`;
+      const rows = block.split("\n").map(line => line.slice(1, -1).split("|").map(s => inline(s.trim())));
+      const [head, , ...body] = rows;
+      return `<div class="solution-table" tabindex="0" role="region" aria-label="解析表格，可横向滚动">
+        <table><thead><tr>${head.map(cell => `<th scope="col">${cell}</th>`).join("")}</tr></thead>
+        <tbody>${body.map(row => `<tr>${row.map(cell => `<td>${cell}</td>`).join("")}</tr>`).join("")}</tbody></table>
+      </div>`;
+    }).join("");
+  }
+
+  function renderExplanation(q) {
+    if (!q.section) return `<div style="margin-top:10px;"><strong>解析：</strong>${escapeHtml(q.explain)}</div>`;
+    return `<div class="worked-solution">
+      <strong>逐步解析 · Walkthrough</strong>
+      ${renderSolution(q.explain)}
+      ${q.related ? `<details><summary>回看本节例题 · Worked example ${escapeHtml(q.section)}</summary>
+        ${renderSolution(q.related)}</details>` : ""}
+    </div>`;
+  }
+
   function updateHeader() {
     if (activeCourse) {
       $headerTitle.textContent = activeCourse.title;
@@ -162,14 +189,14 @@
     saveCourseData();
   }
 
-  function openCourse(courseId, initialView = "home") {
+  function openCourse(courseId, initialView = "home", initialType = "all") {
     const found = COURSES.find(c => c.id === courseId);
     if (!found) return;
     stopTimer();
     activeCourse = found;
     state = loadCourseData(courseId);
     currentTopic = "all";
-    currentType = "all";
+    currentType = initialType;
     currentDiff = "all";
     currentQIdx = 0;
     activePaper = null;
@@ -302,6 +329,11 @@
           <div class="muted" style="margin-top:6px;">按套练习六类题型，作答过程不显示答案，交卷后统一出分与复盘。</div>
         </div>
       </div>
+      ${activeCourse.id === "fa" ? `
+        <div class="practice-links">
+          <button class="btn" data-practice="worked">例题精讲 · 42 题</button>
+          <button class="btn" data-practice="followup">变式追问 · 70 题</button>
+        </div>` : ""}
       ${activeCourse.quizPapers ? `
         <button class="card clickable quiz-entry" id="startQuizMode">
           <span class="tag tag-type">Module 4 · Long-Term Debt</span>
@@ -316,6 +348,9 @@
     document.getElementById("startTopicMode").onclick = () => navigate("topic");
     document.getElementById("startQuizMode")?.addEventListener("click", () => navigate("quiz"));
     document.getElementById("startExamMode").onclick = () => navigate("exam");
+    document.querySelectorAll("[data-practice]").forEach(btn => {
+      btn.onclick = () => openCourse(activeCourse.id, "topic", btn.dataset.practice);
+    });
     document.querySelectorAll("[data-open-topic]").forEach(el => {
       el.onclick = () => {
         currentTopic = el.dataset.openTopic;
@@ -363,7 +398,8 @@
     // Subjective question (ra, sql, short, design)
     const isMono = q.type === "ra" || q.type === "sql";
     const textVal = rec.text || "";
-    const placeholder = q.type === "ra" ? "在此输入你的关系代数表达式（如 π_{Sno}(σ_{Cno='2'}(SC))）..."
+    const placeholder = q.section ? "先写出你的思路或计算过程，再提交核对。Try it before revealing the solution."
+      : q.type === "ra" ? "在此输入你的关系代数表达式（如 π_{Sno}(σ_{Cno='2'}(SC))）..."
       : q.type === "sql" ? "在此编写 SQL 语句..."
       : q.type === "design" ? "在此写出关系模式、主码（加下划线说明）及外码..."
       : "在此输入答案、分录或计算过程...";
@@ -373,7 +409,7 @@
         <div class="explain-title">参考答案与踩分点</div>
         <div class="model-answer ${isMono ? "mono" : ""}">${formatModelHtml(q.modelAnswer)}</div>
         ${Array.isArray(q.keywords) && q.keywords.length ? `<div class="kw-list">${q.keywords.map(k => `<span class="kw-chip">${escapeHtml(k)}</span>`).join("")}</div>` : ""}
-        <div style="margin-top:10px;"><strong>解析：</strong>${escapeHtml(q.explain)}</div>
+        ${renderExplanation(q)}
         <div class="muted" style="margin-top:6px;">来源：${escapeHtml(q.source)}</div>
         <div class="self-grade-row">
           <button class="btn ${rec.selfOk === true ? "btn-ok" : ""}" data-${modePrefix}grade="1">我写对了</button>
@@ -443,7 +479,7 @@
               <div class="progress-track"><div class="progress-fill" style="width:${pct}%"></div></div>
             </div>
             <div class="q-meta">
-              <span class="tag tag-type">${TYPE_MAP[q.type].label}</span>
+              <span class="tag tag-type">${TYPE_MAP[q.type].label}${q.section ? " · " + escapeHtml(q.section) : ""}</span>
               <span class="tag ${DIFF_MAP[q.diff].cls}">${DIFF_MAP[q.diff].label}</span>
               <span>第 ${currentQIdx + 1} / ${list.length} 题</span>
             </div>
@@ -517,9 +553,14 @@
     }
     const redoBtn = document.getElementById("redoQ");
     if (redoBtn) redoBtn.onclick = () => { delete state.answers[q.id]; saveCourseData(); renderTopic(); };
-    document.getElementById("prevQ").onclick = () => { if (currentQIdx > 0) { currentQIdx--; renderTopic(); } };
-    document.getElementById("nextQ").onclick = () => { if (currentQIdx < list.length - 1) { currentQIdx++; renderTopic(); } };
-    document.querySelectorAll("[data-jump]").forEach(b => { b.onclick = () => { currentQIdx = Number(b.dataset.jump); renderTopic(); }; });
+    function goToPracticeQuestion(index) {
+      currentQIdx = index;
+      renderTopic();
+      document.querySelector(".q-card")?.scrollIntoView?.({ block: "start" });
+    }
+    document.getElementById("prevQ").onclick = () => { if (currentQIdx > 0) { goToPracticeQuestion(currentQIdx - 1); } };
+    document.getElementById("nextQ").onclick = () => { if (currentQIdx < list.length - 1) { goToPracticeQuestion(currentQIdx + 1); } };
+    document.querySelectorAll("[data-jump]").forEach(b => { b.onclick = () => { goToPracticeQuestion(Number(b.dataset.jump)); }; });
     document.getElementById("resetTopic").onclick = () => {
       if (!confirm("确定清空当前筛选范围内的做题记录吗？")) return;
       list.forEach(item => delete state.answers[item.id]);
@@ -646,7 +687,7 @@
           <div class="card q-card" style="margin-bottom:12px;">
             <div class="q-meta">
               <strong>第 ${origIdx + 1} 题</strong>
-              <span class="tag tag-type">${TYPE_MAP[q.type].label}</span>
+              <span class="tag tag-type">${TYPE_MAP[q.type].label}${q.section ? " · " + escapeHtml(q.section) : ""}</span>
               <span class="tag ${DIFF_MAP[q.diff].cls}">${DIFF_MAP[q.diff].label}</span>
               ${ok === true ? '<span class="tag tag-easy">正确</span>' : ok === false ? '<span class="tag tag-hard">错误</span>' : '<span class="tag tag-medium">待自评</span>'}
             </div>
@@ -716,7 +757,7 @@
       <div class="quiz-layout">
         <div class="card q-card">
           <div class="q-meta">
-            <span class="tag tag-type">${TYPE_MAP[q.type].label}</span>
+            <span class="tag tag-type">${TYPE_MAP[q.type].label}${q.section ? " · " + escapeHtml(q.section) : ""}</span>
             <span class="tag ${d.cls}">${d.label}</span>
             <span>第 ${examQIdx + 1} / ${qs.length} 题</span>
           </div>
@@ -775,7 +816,7 @@
       </div>
       <div class="card q-card">
         <div class="q-meta">
-          <span class="tag tag-type">${TYPE_MAP[q.type].label}</span>
+          <span class="tag tag-type">${TYPE_MAP[q.type].label}${q.section ? " · " + escapeHtml(q.section) : ""}</span>
           <span class="tag ${DIFF_MAP[q.diff].cls}">${DIFF_MAP[q.diff].label}</span>
           <span>第 ${mistakeIdx + 1} / ${qs.length} 题</span>
         </div>
@@ -828,5 +869,7 @@
 
   applyTheme();
   if (location.hash === "#fa-module-4") openCourse("fa", "quiz");
+  else if (location.hash === "#fa-worked") openCourse("fa", "topic", "worked");
+  else if (location.hash === "#fa-followup") openCourse("fa", "topic", "followup");
   else render();
 })();
