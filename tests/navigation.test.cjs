@@ -1,0 +1,392 @@
+// Run the real markup, app event handlers and all question banks with a controlled
+// browser history and clock. No internet, device, or real learner data required.
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const { readFileSync } = require("node:fs");
+const { join } = require("node:path");
+const { Script } = require("node:vm");
+const { parseHTML } = require("linkedom");
+
+const read = file => readFileSync(join(__dirname, "..", file), "utf8");
+const html = read("index.html");
+const files = [...html.matchAll(/<script src="(.*?)"/g)].map(m => m[1].split("?")[0]);
+const script = new Script(files.map(read).join("\n"), { filename: "app-bundle.js" });
+const key = id => "xidian_personal_v6::" + id;
+
+function launch({ hash = "", storage = new Map(), native = true } = {}) {
+  const { document, Event } = parseHTML(html);
+  const $ = selector => document.querySelector(selector);
+  const panel = $("#panel");
+  panel.showModal = () => { panel.open = true; };
+  panel.close = () => { panel.open = false; };
+  const proto = Object.getPrototypeOf(document.createElement("article"));
+  proto.scrollIntoView = () => {};
+  // linkedom implements only the getter for the native select element.
+  Object.defineProperty(Object.getPrototypeOf(document.createElement("select")), "value", {
+    configurable: true, set(value) { this.choice = value; }, get() { return this.choice; }
+  });
+  const timers = new Map();
+  let now = 10000, timerId = 0, minimized = 0;
+  const handlers = {};
+  const entries = [null];
+  const location = { pathname: "/exam-quiz-app/", hash, search: "" };
+  const history = {
+    get length() { return entries.length; },
+    get state() { return entries.at(-1); },
+    replaceState(entry, _, url) {
+      entries[entries.length - 1] = structuredClone(entry);
+      location.hash = new URL(url, "https://local.test").hash;
+    },
+    pushState(entry, unused, url) {
+      entries.push(null);
+      this.replaceState(entry, unused, url);
+    },
+    back() {
+      assert.ok(entries.length > 1, "must not navigate out of the app");
+      entries.pop();
+      handlers.popstate({ state: structuredClone(this.state) });
+    }
+  };
+  const window = {
+    history, scrollY: 0,
+    scrollTo({ top }) { this.scrollY = top; },
+    addEventListener(event, fn) { handlers[event] = fn; },
+    Capacitor: native ? {
+      isPluginAvailable: name => name === "App",
+      Plugins: { App: {
+        addListener(name, fn) { handlers[name] = fn; },
+        minimizeApp() { minimized++; }
+      } }
+    } : undefined
+  };
+  const localStorage = {
+    getItem: k => storage.get(k) ?? null,
+    setItem: (k, value) => storage.set(k, String(value))
+  };
+  script.runInNewContext({
+    window, location, document, localStorage, console,
+    Date: { now: () => now },
+    setInterval(fn) { timers.set(++timerId, fn); return timerId; },
+    clearInterval(id) { timers.delete(id); },
+    setTimeout() {}, clearTimeout() {}
+  });
+  function get(selector) {
+    const el = $(selector);
+    assert.ok(el, `missing ${selector} on ${history.state.route.page}`);
+    return el;
+  }
+  return {
+    window, document, history, storage, panel, $, get,
+    get page() { return history.state.route.page; },
+    get minimized() { return minimized; },
+    get timerCount() { return timers.size; },
+    get hash() { return location.hash; },
+    saved: id => JSON.parse(storage.get(key(id))),
+    click(selector) {
+      const element = get(selector);
+      assert.ok(!element.disabled && !element.hidden, `${selector} is unavailable`);
+      element.click();
+    },
+    input(value) {
+      const box = get("#answerText");
+      box.value = value;
+      box.dispatchEvent(new Event("input", { bubbles: true }));
+    },
+    tick(ms) {
+      now += ms;
+      for (const fn of timers.values()) fn();
+    },
+    systemBack: () => handlers.backButton(),
+    setHidden(hidden) {
+      document.hidden = hidden;
+      document.dispatchEvent(new Event("visibilitychange"));
+    }
+  };
+}
+
+test("Back pops one real level, keeps the chapter/type list and scroll, and never steps through questions", () => {
+  const app = launch();
+  assert.equal(app.get("#backBtn").hidden, true);
+  app.click('[data-enter-course="fa"]');
+  app.click('[data-group="types"]');
+  app.window.scrollY = 318;
+  app.click('[data-practice="worked"]');
+  app.click("#nextQ");
+  app.click("#openSheet");
+  app.click('[data-jump="27"]');
+  app.input("先计算利息，保留 <草稿> 和 &");
+  assert.equal(app.history.length, 3);
+  app.click("#backBtn");
+  assert.equal(app.page, "home");
+  assert.equal(app.window.scrollY, 318);
+  assert.equal(app.get('[data-group="types"]').getAttribute("aria-pressed"), "true");
+  app.click("#startTopicMode");
+  assert.equal(app.get(".q-index strong").textContent, "28");
+  assert.equal(app.get("#answerText").value, "先计算利息，保留 <草稿> 和 &");
+  app.systemBack();
+  app.systemBack();
+  assert.equal(app.page, "courses");
+  app.systemBack();
+  assert.equal(app.minimized, 1);
+  app.click("[data-resume]");
+  assert.equal(app.page, "topic");
+  app.systemBack();
+  assert.equal(app.page, "home");
+});
+
+test("direct links create a parent even with no previous history, and sheets dismiss first", () => {
+  for (const [hash, page] of [["#bdg-cases", "topic"], ["#fa-worked", "topic"],
+    ["#fa-followup", "topic"], ["#fa-module-4", "quiz"], ["#bdg-quiz", "quiz"]]) {
+    const app = launch({ hash, native: false });
+    assert.equal(app.page, page);
+    if (page === "topic") {
+      app.click("#openSheet");
+      assert.ok(app.panel.open);
+      app.history.back();
+      assert.equal(app.panel.open, false);
+      assert.equal(app.page, "topic");
+    }
+    app.click("#backBtn");
+    assert.equal(app.page, "home");
+    app.history.back();
+    assert.equal(app.page, "courses");
+  }
+});
+
+test("changing a filter updates one route, preserves other filters' drafts, and reset requires confirmation", () => {
+  const app = launch({ hash: "#fa" });
+  app.click("#openFilters");
+  app.click('[data-value="fill"]');
+  app.click("#applyFilters");
+  app.input("留存收益");
+  app.click("#openFilters");
+  app.click('[data-value="single"]');
+  app.click("#applyFilters");
+  assert.equal(app.hash, "#fa/topic/all/single/all");
+  app.click('[data-pick="0"]');
+  app.click("#submitQ");
+  assert.equal(app.saved("fa").mistakes.length, 1);
+  app.click("#openSheet");
+  app.click("#resetTopic");
+  app.systemBack();
+  assert.ok(app.$(".explain-box"));
+  app.click("#openSheet");
+  app.click("#resetTopic");
+  app.click("#confirmAction");
+  assert.equal(app.$(".explain-box"), null);
+  assert.equal(app.saved("fa").mistakes.length, 1);
+  app.click("#openFilters");
+  app.click('[data-value="fill"]');
+  app.click("#applyFilters");
+  assert.equal(app.get("#answerText").value, "留存收益");
+  app.systemBack();
+  assert.equal(app.page, "home");
+});
+
+test("a paper pauses on Back, freezes offscreen, then resumes at the saved answer after relaunch", () => {
+  const storage = new Map();
+  const app = launch({ hash: "#fa/exam", storage });
+  app.click('[data-paper="fa_final_1"]');
+  app.click('[data-pick="0"]');
+  app.click("#openSheet");
+  app.click('[data-jump="12"]');
+  app.input("应付票据");
+  app.tick(8000);
+  assert.equal(app.get("#examTimer").textContent, "89:52");
+  app.setHidden(true);
+  app.tick(70000);
+  app.setHidden(false);
+  app.click("#submitExamBtn");
+  app.systemBack();
+  assert.equal(app.page, "paper");
+  assert.equal(app.timerCount, 1);
+  app.click("#backBtn");
+  assert.equal(app.page, "exam");
+  assert.equal(app.timerCount, 0);
+  app.tick(180000);
+  assert.match(app.get(".paused").textContent, /89:52/);
+  const next = launch({ hash: "#fa/exam", storage });
+  next.click('[data-paper="fa_final_2"]');
+  next.tick(5000);
+  next.systemBack();
+  next.click('[data-paper="fa_final_1"]');
+  assert.equal(next.get("#answerText").value, "应付票据");
+  assert.equal(next.get(".q-index strong").textContent, "13");
+  assert.equal(next.get("#examTimer").textContent, "89:52");
+  next.click("#openSheet");
+  next.click('[data-jump="0"]');
+  assert.equal(next.get(".option.selected").dataset.pick, "0");
+  next.tick(1000);
+  assert.equal(next.get("#examTimer").textContent, "89:51");
+  next.systemBack();
+  next.systemBack();
+  assert.equal(next.page, "home");
+});
+
+test("quiz submission, review and retake share one history level with a separate session", () => {
+  const app = launch({ hash: "#bdg-quiz" });
+  app.click("[data-paper]");
+  app.click('[data-pick="2"]');
+  app.tick(15600);
+  app.systemBack();
+  assert.equal(app.page, "quiz");
+  app.click("[data-paper]");
+  app.click("#submitExamBtn");
+  assert.match(app.panel.textContent, /14 题未作答/);
+  app.click("#confirmAction");
+  assert.equal(app.timerCount, 0);
+  assert.equal(app.saved("bdg").examHistory.bdg_quiz_1.objTotal, 15);
+  app.click('[data-review="wrong"]');
+  app.click("#backPapers");
+  assert.equal(app.page, "quiz");
+  app.click("[data-paper]");
+  assert.ok(app.$("#retakePaper"));
+  app.click("#retakePaper");
+  app.click("#confirmAction");
+  assert.equal(app.get("#examTimer").textContent, "10:00");
+  assert.equal(app.$(".option.selected"), null);
+  app.systemBack();
+  app.systemBack();
+  assert.equal(app.page, "home");
+});
+
+test("mistake retries preserve the course, remove mastered questions, and isolate course state", () => {
+  const app = launch({ hash: "#fa" });
+  app.click("#startTopicMode");
+  app.click('[data-pick="0"]');
+  app.click("#submitQ");
+  assert.ok(app.$(".wrong"));
+  app.systemBack();
+  app.click('[data-view="mistakes"]');
+  app.click("#startRetry");
+  app.click('[data-pick="2"]');
+  app.click("#submitQ");
+  app.click("#removeMistake");
+  assert.equal(app.page, "mistakes");
+  assert.equal(app.saved("fa").mistakes.length, 0);
+  app.click("#practiceFromEmpty");
+  app.click("#backBtn");
+  assert.equal(app.page, "mistakes");
+  app.systemBack();
+  app.systemBack();
+  app.click('[data-enter-course="db"]');
+  app.click('[data-view="mistakes"]');
+  assert.ok(app.$("#practiceFromEmpty"));
+});
+
+test("legacy records, ungraded subjective answers and dark mode survive migration", () => {
+  const storage = new Map([
+    ["xidian_exam_v3::default::fa", JSON.stringify({
+      topicAnswers: { fa_single_1: { choice: 2, submitted: true } },
+      examHistory: { fa_final_1: { objCorrect: 9, objTotal: 10, subTotal: 20 } }
+    })],
+    ["xidian_db_quiz_theme_v2", "dark"]
+  ]);
+  const app = launch({ hash: "#fa-worked", storage });
+  app.input("未判分的答案");
+  app.click("#submitQ");
+  app.systemBack();
+  assert.equal(app.document.documentElement.dataset.theme, "dark");
+  assert.match(app.get(".subject-hero").textContent, /正确率 100%/);
+  assert.equal(app.saved("fa").answers.fa_single_1.choice, 2);
+  app.click('[data-view="exam"]');
+  assert.match(app.get(".paper-action").textContent, /9 \/ 10/);
+});
+
+test("every paper opens, renders each unique question and returns to its own paper list", () => {
+  let count = 0;
+  for (const id of ["db", "fa", "bdg"]) {
+    const app = launch({ hash: "#" + id });
+    for (const page of ["exam", "quiz"]) {
+      if (!app.$(`[data-view="${page}"]`)) continue;
+      app.click(`[data-view="${page}"]`);
+      const ids = [...app.document.querySelectorAll("[data-paper]")].map(btn => btn.dataset.paper);
+      for (const paper of ids) {
+        app.click(`[data-paper="${paper}"]`);
+        const length = Number(app.get(".q-index").textContent.split("/")[1]);
+        for (let i = 1; i <= length; i++) {
+          assert.equal(app.get(".q-index strong").textContent, String(i));
+          assert.ok(app.get(".q-stem").textContent.trim());
+          assert.ok(app.$(".option") || app.$("#answerText"));
+          if (i < length) app.click("#nextQ");
+        }
+        app.systemBack();
+        assert.equal(app.page, page);
+        count++;
+      }
+    }
+  }
+  assert.equal(count, 16);
+});
+
+test("all 549 practice questions reveal clean explanations, including after moving by chapter", () => {
+  let count = 0;
+  for (const id of ["db", "fa", "bdg"]) {
+    const app = launch({ hash: "#" + id });
+    const topics = [...app.document.querySelectorAll("[data-open-topic]")].map(b => b.dataset.openTopic);
+    for (const topic of topics) {
+      app.click(`[data-open-topic="${topic}"]`);
+      const length = Number(app.get(".q-index").textContent.split("/")[1]);
+      for (let i = 0; i < length; i++) {
+        const q = app.get(".q-stem");
+        assert.ok(q.textContent.trim());
+        if (app.$(".option")) app.click('[data-pick="0"]');
+        else app.input("\n' <a> & 测试");
+        app.click("#submitQ");
+        assert.ok(app.get(".explanation").textContent.trim());
+        assert.doesNotMatch(app.get(".explain-box").innerHTML, /<script>|<a>|undefined/);
+        if (app.$("#answerText")) {
+          assert.equal(app.get("#answerText").value, "\n' <a> & 测试");
+          app.click('[data-grade="1"]');
+        }
+        count++;
+        app.click("#nextQ");
+      }
+      assert.equal(app.page, "home");
+    }
+  }
+  assert.equal(count, 549);
+});
+
+test("transfer preview does not mutate local records and restore never overwrites a newer local answer", () => {
+  const app = launch({ hash: "#fa" });
+  app.click("#startTopicMode");
+  app.click('[data-pick="2"]');
+  app.systemBack();
+  app.systemBack();
+  const backup = JSON.stringify({
+    kind: "xidian-exam-quiz/1",
+    courses: {
+      fa: {
+        answers: { fa_single_1: { choice: 0, submitted: true }, fa_single_2: { choice: 1, submitted: true },
+          arbitrary: { text: "unknown" } },
+        mistakes: ["fa_single_2", "arbitrary"],
+        sessions: { fa_final_1: { index: 12, remaining: 51000, answers: { fa_single_1: 2 } } }
+      }
+    }
+  });
+  app.click("#backup");
+  app.get("#importText").value = backup;
+  app.click("#previewBackup");
+  assert.ok(app.$("#confirmAction"));
+  assert.equal(app.saved("fa").answers.fa_single_2, undefined);
+  app.systemBack();
+  assert.equal(app.saved("fa").answers.fa_single_2, undefined);
+  app.click("#backup");
+  app.get("#importText").value = backup;
+  app.click("#previewBackup");
+  app.click("#confirmAction");
+  const saved = app.saved("fa");
+  assert.equal(saved.answers.fa_single_1.choice, 2);
+  assert.equal(saved.answers.fa_single_2.choice, 1);
+  assert.equal(saved.answers.arbitrary, undefined);
+  assert.deepEqual(saved.mistakes, ["fa_single_2"]);
+  assert.equal(saved.sessions.fa_final_1.index, 12);
+  app.click("#backup");
+  app.get("#importText").value = backup;
+  app.click("#previewBackup");
+  assert.match(app.get("#importResult").textContent, /没有可补充/);
+  app.get("#importText").value = "bad";
+  app.click("#previewBackup");
+  assert.match(app.get("#importResult").textContent, /无法识别/);
+});

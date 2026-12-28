@@ -2,77 +2,57 @@
 <html lang="zh-CN" data-theme="light">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <title>期末全科刷题宝</title>
-  <meta name="theme-color" content="#3730a3" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
+  <title>期末刷题宝</title>
+  <meta name="theme-color" content="#f6f8fd" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <meta name="apple-mobile-web-app-title" content="期末刷题宝" />
   <link rel="manifest" href="manifest.json" />
-  <link rel="icon" type="image/png" href="icon-192.png" />
+  <link rel="icon" type="image/svg+xml" href="icon.svg" />
   <link rel="apple-touch-icon" href="icon-192.png" />
-  <link rel="stylesheet" href="styles.css" />
+  <script>
+    try {
+      if (localStorage.getItem("xidian_db_quiz_theme_v2") === "dark") {
+        document.documentElement.dataset.theme = "dark";
+      }
+    } catch {}
+  </script>
+  <link rel="stylesheet" href="styles.css?v=11" />
 </head>
 <body>
   <header class="topbar">
     <div class="topbar-inner">
-      <div class="brand" id="goCourses" role="button" tabindex="0">
-        <span class="brand-mark">Q</span>
-        <div class="brand-text">
-          <div class="brand-title" id="headerTitle">期末刷题宝</div>
-          <div class="brand-sub" id="headerSub">个人专属 · 多科全题型 · 离线可用</div>
-        </div>
-      </div>
-
-      <nav class="nav-tabs" aria-label="主导航">
-        <button class="nav-tab active" data-view="courses">科目</button>
-        <button class="nav-tab" data-view="home" data-course-only>概览</button>
-        <button class="nav-tab" data-view="topic" data-course-only>专题练习</button>
-        <button class="nav-tab" data-view="exam" data-course-only>整套模考</button>
-        <button class="nav-tab" data-view="mistakes" data-course-only>
-          错题本 <span class="badge-count" id="mistakeBadge">0</span>
+      <img class="brand-mark" id="brandMark" alt="" src="icon.svg?v=11" width="36" height="36" />
+      <button type="button" id="backBtn" class="back-btn" hidden>
+        <svg class="icon" aria-hidden="true"><use href="ui.svg#back"/></svg>返回
+      </button>
+      <h1 id="headerTitle" tabindex="-1">期末刷题宝</h1>
+      <div class="top-actions">
+        <button class="icon-btn" id="themeToggle" aria-label="切换深色模式"></button>
+        <button class="text-btn" id="openSheet" hidden>
+          <svg class="icon" aria-hidden="true"><use href="ui.svg#grid"/></svg>答题卡
         </button>
-      </nav>
-
-      <div class="topbar-right">
-        <button class="icon-btn" id="themeToggle" title="切换深浅主题" aria-label="切换深浅主题">☾</button>
       </div>
     </div>
   </header>
-
-  <main class="container" id="app"></main>
-
-  <nav class="bottom-nav" aria-label="手机底部导航">
-    <button class="bnav-btn active" data-view="courses">
-      <span class="bnav-label">科目</span>
-    </button>
-    <button class="bnav-btn" data-view="topic" data-course-only>
-      <span class="bnav-label">专题</span>
-    </button>
-    <button class="bnav-btn" data-view="exam" data-course-only>
-      <span class="bnav-label">模考</span>
-    </button>
-    <button class="bnav-btn" data-view="mistakes" data-course-only>
-      <span class="bnav-label">错题</span>
-      <span class="bnav-badge" id="mobileMistakeBadge"></span>
-    </button>
-  </nav>
-
-  <footer class="footer">
-    <div>数据仅保存在当前设备本地 · 联网自动同步更新</div>
-  </footer>
-
+  <main id="app" tabindex="-1"></main>
+  <nav class="bottom-nav" id="courseNav" aria-label="科目导航" hidden></nav>
+  <dialog id="panel" aria-labelledby="panelTitle"></dialog>
+  <div class="toast" id="notice" role="status" aria-live="polite" hidden></div>
+  <noscript>请启用 JavaScript 以打开题库。</noscript>
   <script src="questions.js"></script>
   <script src="questions_extra.js"></script>
   <script src="accounting_practice.js"></script>
   <script src="accounting.js"></script>
   <script src="bdg.js"></script>
   <script src="courses.js"></script>
-  <script src="app.js"></script>
+  <script src="backup.js?v=11"></script>
+  <script src="app.js?v=11"></script>
   <script>
     if ("serviceWorker" in navigator) {
       window.addEventListener("load", () => {
-        navigator.serviceWorker.register("./sw.js").catch(() => {});
+        navigator.serviceWorker.register("./sw.js", {updateViaCache: "none"}).catch(() => {});
       });
     }
   </script>

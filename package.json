@@ -1,13 +1,22 @@
 {
   "name": "xidian-exam-quiz-app",
-  "version": "1.0.0",
+  "version": "1.1.0",
+  "private": true,
   "description": "期末全科刷题宝（多科目 + 独立错题本 + 手机自适应 + Capacitor APK）",
   "scripts": {
-    "build:android": "npx cap sync android && cd android && ./gradlew assembleDebug"
+    "test": "node --test",
+    "prepare:android": "node scripts/prepare-android.cjs",
+    "build:android": "node scripts/prepare-android.cjs --build"
   },
   "dependencies": {
     "@capacitor/android": "^6.0.0",
+    "@capacitor/app": "^6.0.3",
     "@capacitor/cli": "^6.0.0",
-    "@capacitor/core": "^6.0.0"
+    "@capacitor/core": "^6.0.0",
+    "@capacitor/status-bar": "^6.0.3"
+  },
+  "devDependencies": {
+    "@resvg/resvg-js": "^2.6.2",
+    "linkedom": "^0.18.15"
   }
 }

@@ -2,6 +2,7 @@
   "appId": "com.xidian.examquiz",
   "appName": "期末全科刷题宝",
   "webDir": "www",
+  "backgroundColor": "#f6f8fd",
   "server": {
     "url": "https://augenstern798-dot.github.io/exam-quiz-app/",
     "cleartext": false,

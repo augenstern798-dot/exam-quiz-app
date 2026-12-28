@@ -1,899 +1,1235 @@
 (() => {
+  "use strict";
+
+  // Keep the v6 keys so both installed WebViews and the PWA retain existing work.
   const DATA_PREFIX = "xidian_personal_v6::";
-  const OLD_V3_PREFIX = "xidian_exam_v3::default::";
-  const OLD_V2_KEY = "xidian_db_quiz_data_v2::default";
   const THEME_KEY = "xidian_db_quiz_theme_v2";
-
-  const TYPE_MAP = {
-    worked: { label: "例题精讲", short: "例题精讲" },
-    followup: { label: "变式追问", short: "变式追问" },
-    single: { label: "选择题", short: "单选" },
-    fill: { label: "填空题", short: "填空" },
-    judge: { label: "判断题", short: "判断" },
-    big: { label: "计算分录大题", short: "大题(65分)" },
-    journal: { label: "会计分录", short: "分录" },
-    calc: { label: "计算题", short: "计算" },
-    case: { label: "综合案例", short: "案例" },
-    ra: { label: "关系代数", short: "关系代数" },
-    sql: { label: "SQL 编写", short: "SQL" },
-    short: { label: "简答题", short: "简答" },
-    design: { label: "数据库设计", short: "设计" }
+  const TYPES = {
+    single: "单选题", judge: "判断题", fill: "填空题", big: "计算分录大题",
+    journal: "会计分录", calc: "计算题", case: "综合案例", ra: "关系代数",
+    sql: "SQL 编写", short: "简答题", design: "数据库设计",
+    worked: "例题精讲", followup: "变式追问"
   };
-
-  const DIFF_MAP = {
-    easy: { label: "简单", cls: "tag-easy" },
-    medium: { label: "中档", cls: "tag-medium" },
-    hard: { label: "挑战", cls: "tag-hard" }
+  const DIFF = { easy: "简单", medium: "中档", hard: "挑战" };
+  const LABELS = { courses: "科目列表", home: "科目概览", topic: "专题练习", exam: "整套模考",
+    quiz: "计时小测", mistakes: "错题本", retry: "错题重练", paper: "作答" };
+  const MAIN_TABS = ["home", "exam", "quiz", "mistakes"];
+  const ALL = { topic: "all", type: "all", diff: "all" };
+  const ROOT = { page: "courses" };
+  const $ = id => document.getElementById(id);
+  const $app = $("app");
+  const $panel = $("panel");
+  const $nav = $("courseNav");
+  const $title = $("headerTitle");
+  const $theme = $("themeToggle");
+  // An installed v10 WebView may still have the old HTML while it receives the
+  // new script. Load the matching document once, keeping the current hash.
+  if (!$panel || !$("backBtn")) {
+    const url = new URL(location.href);
+    if (!url.searchParams.has("ui")) {
+      url.searchParams.set("ui", "11");
+      location.replace(url);
+    }
+    return;
+  }
+  const cap = window.Capacitor;
+  const nativeApp = cap?.isPluginAvailable?.("App") ? cap.Plugins.App : null;
+  const history = window.history;
+  const courseById = id => COURSES.find(c => c.id === id);
+  const isSubjective = q => !["single", "judge"].includes(q.type);
+  const isCode = q => ["sql", "ra"].includes(q.type);
+  const answered = value => typeof value === "number" || !!value?.trim();
+  const esc = value => String(value ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+  const icon = name => `<svg class="icon" aria-hidden="true"><use href="ui.svg#${name}"/></svg>`;
+  function percent(a, b) {
+    const value = b ? a * 100 / b : 0;
+    return value < 1 || value > 99 ? Math.round(value * 10) / 10 : Math.round(value);
+  }
+  const progress = (value, max) => `<span class="track" aria-hidden="true"><span style="width:${percent(value, max)}%;min-width:${value ? 4 : 0}px"></span></span>`;
+  const clockText = ms => {
+    const s = Math.max(0, Math.ceil(ms / 1000));
+    return [Math.floor(s / 60), s % 60].map(n => String(n).padStart(2, "0")).join(":");
   };
+  const homeOf = id => ({ page: "home", course: id });
+  const listOf = (c, page) => page === "quiz" ? c.quizPapers : c.examPapers;
+  const filterKey = f => [f.topic, f.type, f.diff].join("/");
+  const filterQuestions = (c, f) => c.questions.filter(q =>
+    ["topic", "type", "diff"].every(k => f[k] === "all" || f[k] === q[k]));
+  const typeLabel = (c, t) => c.id === "bdg" && t === "case" ? "脏表案例" : TYPES[t];
+  const topicTitle = (c, id) => c.topics.find(t => t.id === id)?.title || "全部章节";
+  const questionsById = new Map(COURSES.map(c => [
+    c.id, new Map([...c.questions, ...(c.quizQuestions || [])].map(q => [q.id, q]))
+  ]));
 
-  const LETTERS = ["A", "B", "C", "D"];
-  const isSubjective = (q) => !["single", "judge"].includes(q.type);
+  let route = ROOT;
+  let course;
+  let data;
+  let paper;
+  let session;
+  let paperQuestions;
+  let current;
+  let items;
+  let timer;
+  let deadline;
+  let pendingBack = false;
+  let afterPanel;
+  let toastTimeout;
+  let panelTrigger;
+  let theme = read(THEME_KEY) === "dark" ? "dark" : "light";
 
-  function emptyCourseData() {
-    return {
-      answers: {},      // { qid: { choice?, text?, submitted, selfOk? } }
-      mistakes: [],     // [qid]
-      examHistory: {}   // { paperId: { objCorrect, objTotal, subTotal } }
-    };
+  function read(key) {
+    try { return localStorage.getItem(key); } catch { return null; }
   }
 
-  function loadCourseData(courseId) {
+  function notify(text) {
+    const bar = $("notice");
+    bar.textContent = text;
+    bar.hidden = false;
+    clearTimeout(toastTimeout);
+    toastTimeout = setTimeout(() => { bar.hidden = true; }, 2800);
+  }
+
+  function write(key, text) {
     try {
-      const raw = localStorage.getItem(DATA_PREFIX + courseId);
-      if (raw) {
-        const p = JSON.parse(raw);
-        return {
-          answers: p.answers || {},
-          mistakes: Array.isArray(p.mistakes) ? p.mistakes : [],
-          examHistory: p.examHistory || {}
-        };
-      }
-      // Seamless migration from earlier versions
-      const oldRaw = localStorage.getItem(OLD_V3_PREFIX + courseId) || (courseId === "db" ? localStorage.getItem(OLD_V2_KEY) : null);
-      if (oldRaw) {
-        const old = JSON.parse(oldRaw);
-        const migrated = {
-          answers: old.topicAnswers || {},
-          mistakes: Array.isArray(old.mistakes) ? old.mistakes : [],
-          examHistory: old.examHistory || {}
-        };
-        localStorage.setItem(DATA_PREFIX + courseId, JSON.stringify(migrated));
-        return migrated;
-      }
-    } catch (_) {}
-    return emptyCourseData();
+      localStorage.setItem(key, text);
+      return true;
+    } catch {
+      notify("设备存储不足或不可用，进度暂时无法保存");
+      return false;
+    }
   }
 
-  function saveCourseData() {
-    if (!activeCourse) return;
-    try { localStorage.setItem(DATA_PREFIX + activeCourse.id, JSON.stringify(state)); } catch (_) {}
+  const records = new Map();
+  function record(id) {
+    if (records.has(id)) return records.get(id);
+    const raw = read(DATA_PREFIX + id);
+    const prior = raw || read("xidian_exam_v3::default::" + id)
+      || (id === "db" && read("xidian_db_quiz_data_v2::default"));
+    let source = {};
+    try { if (prior) source = JSON.parse(prior) || {}; } catch { /* ignore malformed legacy data */ }
+    const result = {
+      answers: source.answers || source.topicAnswers || {},
+      mistakes: Array.isArray(source.mistakes)
+        ? [...new Set(source.mistakes)].filter(qid => questionsById.get(id).has(qid)) : [],
+      examHistory: source.examHistory || {},
+      sessions: source.sessions || {},
+      retry: source.retry || {},
+      retryPosition: source.retryPosition || null,
+      positions: source.positions || {},
+      last: source.last || null
+    };
+    if (!raw && prior) write(DATA_PREFIX + id, JSON.stringify(result));
+    records.set(id, result);
+    return result;
   }
 
-  function loadTheme() {
-    try { return localStorage.getItem(THEME_KEY) || "light"; } catch (_) { return "light"; }
+  function save() {
+    return write(DATA_PREFIX + course.id, JSON.stringify(data));
   }
 
-  let activeCourse = null;
-  let state = emptyCourseData();
-  let theme = loadTheme();
+  function markMistake(id, wrong) {
+    if (wrong) {
+      if (!data.mistakes.includes(id)) data.mistakes.push(id);
+    } else {
+      data.mistakes = data.mistakes.filter(qid => qid !== id);
+      delete data.retry[id];
+    }
+  }
 
-  // Runtime UI state
-  let view = "courses";
-  let currentTopic = "all";
-  let currentType = "all";
-  let currentDiff = "all";
-  let currentQIdx = 0;
+  function grade(q, answer) {
+    if (!answer?.submitted) return null;
+    return isSubjective(q) ? (answer.selfOk ?? null) : answer.choice === q.answer;
+  }
 
-  // Exam state
-  let activePaper = null;
-  const findQuestion = id => activeCourse.questions.find(q => q.id === id)
-    || activeCourse.quizQuestions?.find(q => q.id === id);
-  let examAnswers = {};   // { qid: number | string }
-  let examSelfGrade = {}; // { qid: boolean }
-  let examSubmitted = false;
-  let examQIdx = 0;
-  let examFilterWrong = false;
-  let examTimer = null;
-  let examSecondsLeft = 0;
-
-  // Mistakes state
-  let mistakeIdx = 0;
-  let mistakeSession = {};
-
-  const $app = document.getElementById("app");
-  const $badge = document.getElementById("mistakeBadge");
-  const $mobileBadge = document.getElementById("mobileMistakeBadge");
-  const $headerTitle = document.getElementById("headerTitle");
-  const $headerSub = document.getElementById("headerSub");
-  const $themeBtn = document.getElementById("themeToggle");
+  function stats(c) {
+    const r = record(c.id);
+    const total = c.questions.length;
+    const done = c.questions.filter(q => r.answers[q.id]?.submitted).length;
+    const graded = c.questions.map(q => grade(q, r.answers[q.id])).filter(g => g !== null);
+    const ok = graded.filter(Boolean).length;
+    return { total, done, ok, graded: graded.length, mistakes: r.mistakes.length,
+      exams: c.examPapers.filter(p => r.examHistory[p.id]).length,
+      quizzes: (c.quizPapers || []).filter(p => r.examHistory[p.id]).length };
+  }
 
   function applyTheme() {
     document.documentElement.setAttribute("data-theme", theme);
-    $themeBtn.textContent = theme === "dark" ? "☀" : "☾";
-  }
-
-  function escapeHtml(str) {
-    return String(str).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-  }
-
-  function formatModelHtml(str) {
-    return escapeHtml(str).replace(/&lt;u&gt;(.*?)&lt;\/u&gt;/g, "<u>$1</u>");
-  }
-
-  // Only the small, trusted set of formatting marks used by the lesson data.
-  // Always escape the text before applying markup, including table cells.
-  function renderSolution(text) {
-    const inline = value => escapeHtml(value).replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>");
-    return text.split(/\n\n+/).map(block => {
-      if (!block.startsWith("|")) return `<p>${inline(block)}</p>`;
-      const rows = block.split("\n").map(line => line.slice(1, -1).split("|").map(s => inline(s.trim())));
-      const [head, , ...body] = rows;
-      return `<div class="solution-table" tabindex="0" role="region" aria-label="解析表格，可横向滚动">
-        <table><thead><tr>${head.map(cell => `<th scope="col">${cell}</th>`).join("")}</tr></thead>
-        <tbody>${body.map(row => `<tr>${row.map(cell => `<td>${cell}</td>`).join("")}</tr>`).join("")}</tbody></table>
-      </div>`;
-    }).join("");
-  }
-
-  function renderStem(stem) {
-    const str = String(stem || "");
-    if (!/(^|\n)\|/.test(str)) return escapeHtml(str);
-    return renderSolution(str);
-  }
-
-  function renderExplanation(q) {
-    if (!q.section) return `<div style="margin-top:10px;"><strong>解析：</strong>${escapeHtml(q.explain)}</div>`;
-    return `<div class="worked-solution">
-      <strong>逐步解析</strong>
-      ${renderSolution(q.explain)}
-      ${q.related ? `<details><summary>回看本节例题 ${escapeHtml(q.section)}</summary>
-        ${renderSolution(q.related)}</details>` : ""}
-    </div>`;
-  }
-
-  function updateHeader() {
-    if (activeCourse) {
-      $headerTitle.textContent = activeCourse.title;
-      $headerSub.textContent = activeCourse.subtitle;
-      const cnt = state.mistakes.length;
-      $badge.textContent = cnt;
-      $badge.style.display = cnt ? "inline-block" : "none";
-      $mobileBadge.textContent = cnt;
-      $mobileBadge.style.display = cnt ? "inline-block" : "none";
-    } else {
-      $headerTitle.textContent = "期末刷题宝";
-      $headerSub.textContent = "个人专属 · 多科全题型 · 离线可用";
-      $badge.style.display = "none";
-      $mobileBadge.style.display = "none";
+    const dark = theme === "dark";
+    $theme.innerHTML = icon(dark ? "sun" : "moon");
+    $theme.title = dark ? "切换浅色模式" : "切换深色模式";
+    $theme.setAttribute("aria-label", $theme.title);
+    const color = dark ? "#101522" : "#f6f8fd";
+    document.querySelector('meta[name="theme-color"]')?.setAttribute("content", color);
+    if (cap?.isPluginAvailable?.("StatusBar")) {
+      cap.Plugins.StatusBar.setStyle({ style: dark ? "DARK" : "LIGHT" }).catch(() => {});
+      cap.Plugins.StatusBar.setBackgroundColor({ color }).catch(() => {});
     }
-    document.querySelectorAll("[data-course-only]").forEach(el => { el.hidden = !activeCourse; });
   }
 
-  function setActiveTab(name) {
-    document.querySelectorAll(".nav-tab, .bnav-btn").forEach(btn => {
-      btn.classList.toggle("active", btn.dataset.view === name);
-    });
+  // One history entry per level. Picking answers, paging, grading and changing
+  // filters replace the current entry. They are never steps on the way back.
+  function routeHash(r) {
+    if (!r.course) return "";
+    let path = "#" + r.course;
+    if (r.page === "home") return path;
+    if (r.page === "paper") return path + "/" + r.list + "/" + r.paper;
+    if (r.page === "topic") return path + "/topic/" + filterKey(r);
+    return path + "/" + r.page;
   }
 
-  function stopTimer() {
-    if (examTimer) { clearInterval(examTimer); examTimer = null; }
-  }
-
-  function formatTime(sec) {
-    return `${String(Math.floor(sec / 60)).padStart(2, "0")}:${String(sec % 60).padStart(2, "0")}`;
-  }
-
-  function isAnsweredCorrect(q, rec) {
-    if (!rec || !rec.submitted) return null;
-    if (isSubjective(q)) return rec.selfOk === undefined ? null : !!rec.selfOk;
-    return rec.choice === q.answer;
-  }
-
-  function setMistake(qid, ok) {
-    const idx = state.mistakes.indexOf(qid);
-    if (ok === false && idx === -1) state.mistakes.push(qid);
-    if (ok === true && idx !== -1) state.mistakes.splice(idx, 1);
-    updateHeader();
-    saveCourseData();
-  }
-
-  function openCourse(courseId, initialView = "home", initialType = "all") {
-    const found = COURSES.find(c => c.id === courseId);
-    if (!found) return;
-    stopTimer();
-    activeCourse = found;
-    state = loadCourseData(courseId);
-    currentTopic = "all";
-    currentType = initialType;
-    currentDiff = "all";
-    currentQIdx = 0;
-    activePaper = null;
-    examAnswers = {};
-    examSelfGrade = {};
-    examSubmitted = false;
-    mistakeIdx = 0;
-    mistakeSession = {};
-    navigate(initialView);
-  }
-
-  function navigate(target) {
-    if (target === "courses") {
-      stopTimer();
-      activeCourse = null;
-      view = "courses";
-    } else {
-      if (!activeCourse) return navigate("courses");
-      if (["exam", "quiz"].includes(view) && activePaper && target !== view) {
-        if (!examSubmitted && !confirm("离开将结束本次答题，确定继续吗？")) return;
-        stopTimer();
-        activePaper = null;
-      }
-      view = target;
+  function parseRoute(hash) {
+    const aliases = {
+      "#fa-module-4": "fa/quiz", "#fa-worked": "fa/topic/all/worked/all",
+      "#fa-followup": "fa/topic/all/followup/all", "#bdg-cases": "bdg/topic/all/case/all",
+      "#bdg-quiz": "bdg/quiz"
+    };
+    const [id, page, a, b, d] = (aliases[hash] || hash.slice(1)).split("/");
+    const c = courseById(id);
+    if (!c) return ROOT;
+    if (page === "topic") return {
+      course: id, page,
+      topic: c.topics.some(t => t.id === a) ? a : "all",
+      type: c.questions.some(q => q.type === b) ? b : "all",
+      diff: Object.prototype.hasOwnProperty.call(DIFF, d) ? d : "all"
+    };
+    if (page === "exam" || (page === "quiz" && c.quizPapers)) {
+      if (listOf(c, page).some(p => p.id === a)) return { course: id, page: "paper", list: page, paper: a };
+      return { course: id, page };
     }
-    setActiveTab(view);
-    updateHeader();
+    if (["mistakes", "retry"].includes(page)) return { course: id, page };
+    return homeOf(id);
+  }
+
+  function parent(r) {
+    if (r.page === "courses") return null;
+    if (r.page === "home") return ROOT;
+    if (r.page === "paper") return { course: r.course, page: r.list };
+    if (r.page === "retry" || r.fromMistakes) return { course: r.course, page: "mistakes" };
+    if (r.page === "topic" && r.type !== "all" && r.topic === "all") return { ...homeOf(r.course), group: "types" };
+    return homeOf(r.course);
+  }
+
+  function setEntry(r, replace = false, panel = "") {
+    if (!history) return;
+    const url = location.pathname + location.search + routeHash(r);
+    history[replace ? "replaceState" : "pushState"]({ quiz: 1, route: r, panel }, "", url);
+  }
+
+  function rememberScroll() {
+    route = { ...route, scroll: window.scrollY || 0 };
+    setEntry(route, true);
+  }
+
+  function patchRoute(fields) {
+    route = { ...route, ...fields };
+    setEntry(route, true);
+  }
+
+  function go(r, replace = false) {
+    if (pendingBack) return;
+    if (!replace) rememberScroll();
+    setEntry(r, replace);
+    show(r);
+  }
+
+  function goBack() {
+    if (pendingBack) return;
+    if (!parent(route) && !$panel.open) {
+      nativeApp?.minimizeApp();
+      return;
+    }
+    if (history?.state?.quiz && history.length > 1) {
+      pendingBack = true;
+      history.back();
+    } else if ($panel.open) {
+      hidePanel();
+    } else {
+      go(parent(route), true);
+    }
+  }
+
+  function startAt(target) {
+    // Incoming links need the same ancestors as tapping through the app.
+    const chain = [];
+    for (let r = target; r; r = parent(r)) chain.unshift(r);
+    chain.forEach((r, i) => setEntry(r, i === 0));
+    show(target);
+  }
+
+  function onHistory(event) {
+    pendingBack = false;
+    const entry = event.state;
+    const closing = $panel.open;
+    if (closing) {
+      const samePage = entry?.quiz && routeHash(entry.route) === routeHash(route);
+      hidePanel(samePage);
+      if (samePage && !entry.panel) return;
+    }
+    if (!entry?.quiz) return startAt(parseRoute(location.hash));
+    show(entry.route);
+    if (entry.panel) restorePanel(entry.panel);
+  }
+
+  function show(next) {
+    const paused = !!session && !session.submitted;
+    pauseClock();
+    route = next;
+    course = courseById(next.course);
+    data = course ? record(course.id) : null;
+    paper = session = paperQuestions = null;
+    if (route.page === "paper") setupPaper();
     render();
-    window.scrollTo({ top: 0, behavior: "smooth" });
+    window.scrollTo({ top: next.scroll || 0, behavior: "instant" });
+    $title.focus?.({ preventScroll: true });
+    if (paused && !session) notify("已暂停，返回选卷页可继续作答");
+  }
+
+  function renderHeader() {
+    const page = route.page;
+    const focus = ["topic", "retry"].includes(page) || (page === "paper" && !session.submitted);
+    const atRoot = !course;
+    const tabs = MAIN_TABS.includes(page);
+    document.documentElement.setAttribute("data-screen", focus ? "answer" : atRoot ? "library" : tabs ? "course" : "review");
+    $("brandMark").hidden = !atRoot;
+    $("backBtn").hidden = atRoot;
+    if (!atRoot) $("backBtn").setAttribute("aria-label", "返回" + LABELS[parent(route).page]);
+    $theme.hidden = focus;
+    $("openSheet").hidden = !focus;
+    $title.textContent = atRoot ? "期末刷题宝"
+      : page === "paper" ? (session.submitted ? "交卷复盘" : LABELS[route.list])
+      : page === "retry" ? "错题重练" : course.title;
+    document.title = atRoot ? "期末刷题宝" : `${page === "home" ? "" : LABELS[page] + " · "}${course.title} · 期末刷题宝`;
+    $nav.hidden = !tabs;
+    if (!tabs) return;
+    const navIcons = { home: "book", exam: "papers", quiz: "quiz", mistakes: "mistakes" };
+    $nav.innerHTML = MAIN_TABS.filter(key => key !== "quiz" || course.quizPapers).map(key =>
+      `<button data-view="${key}" ${page === key ? 'aria-current="page"' : ""}>
+        <span class="nav-icon">${icon(navIcons[key])}${key === "mistakes" && data.mistakes.length ? `<b>${data.mistakes.length}</b>` : ""}</span>
+        ${key === "home" ? "概览" : LABELS[key]}</button>`
+    ).join("");
   }
 
   function render() {
-    updateHeader();
-    if (view === "courses") renderCourses();
-    else if (view === "home") renderHome();
-    else if (view === "topic") renderTopic();
-    else if (view === "exam" || view === "quiz") renderExam();
-    else if (view === "mistakes") renderMistakes();
+    renderHeader();
+    const pages = { courses: renderCourses, home: renderHome, topic: renderPractice,
+      exam: renderPapers, quiz: renderPapers, paper: renderPaper, mistakes: renderMistakes, retry: renderPractice };
+    pages[route.page]();
   }
 
-  // ==================== COURSES ====================
+  // ---------- Course library and overview ----------
   function renderCourses() {
-    const cards = COURSES.map(c => {
-      const d = loadCourseData(c.id);
-      const total = c.questions.length;
-      const done = c.questions.filter(q => d.answers[q.id]?.submitted).length;
-      const pct = total ? Math.round((done / total) * 100) : 0;
-      return `
-        <div class="card clickable" data-enter-course="${c.id}">
-          <div class="row-between">
-            <div class="course-monogram">${escapeHtml(c.icon)}</div>
-            <span class="tag tag-type">${total} 题 · ${c.examPapers.length} 套模拟卷${c.quizPapers ? ` + ${c.quizPapers.length} 套小测` : ""}</span>
-          </div>
-          <div class="course-title">${escapeHtml(c.title)}</div>
-          <div class="course-sub">${escapeHtml(c.subtitle)}</div>
-          <div class="course-desc">${escapeHtml(c.desc)}</div>
-          <div class="progress-track" style="margin-bottom:8px;"><div class="progress-fill" style="width:${pct}%"></div></div>
-          <div class="row-between">
-            <span class="muted">已练 ${done}/${total} · 错题 ${d.mistakes.length}</span>
-            <span style="font-size:13.5px;font-weight:700;color:var(--accent);">进入复习 →</span>
-          </div>
-        </div>
-      `;
-    }).join("");
-
+    const all = COURSES.map(c => ({ c, s: stats(c), last: record(c.id).last }));
+    const sum = key => all.reduce((n, row) => n + row.s[key], 0);
+    const done = sum("done"), total = sum("total");
+    const latest = all.filter(row => row.last).sort((a, b) => b.last.at - a.last.at)[0];
+    const cards = all.map(({ c, s }) => `
+      <button class="course-card surface" data-enter-course="${c.id}">
+        <span class="course-icon">${icon(["db", "fa", "bdg"].includes(c.id) ? c.id : "book")}</span>
+        <span class="course-text">
+          <strong>${esc(c.title)}</strong>
+          <span class="muted">${c.topics.length} 章<span class="sep">·</span>${c.examPapers.length} 套模考${c.quizPapers ? `<span class="sep">·</span>${c.quizPapers.length} 套小测` : ""}</span>
+        </span>
+        ${icon("right")}
+        <span class="course-progress">${progress(s.done, s.total)}<span>已练 ${s.done} / ${s.total} 题</span></span>
+      </button>`).join("");
     $app.innerHTML = `
-      <div class="page-header">
-        <h1>选择复习科目</h1>
-        <p>本地个人专属题库，完整覆盖各科期末真实题型，手机与电脑自适应阅读。</p>
-      </div>
-      <div class="grid-2">${cards}</div>
-      <div class="add-course-box">
-        <strong>新增下一科</strong>
-        <div class="muted" style="margin-top:4px;">把新科目的课件或复习资料发给我生成题库文件，注册进 <code>courses.js</code> 后推送，App 打开即可自动同步出新科目。</div>
-      </div>
-    `;
-
-    document.querySelectorAll("[data-enter-course]").forEach(el => {
-      el.onclick = () => openCourse(el.dataset.enterCourse, "home");
-    });
+      <section class="overview library-hero">
+        <div class="hero-content">
+          <h2>${icon("bars")}总体练习进度</h2>
+          <div class="hero-count"><strong>${done}</strong> / ${total} 题</div>
+          ${progress(done, total)}
+          <div class="hero-note">已完成 ${sum("exams")} 套模考<span class="sep">·</span>${sum("quizzes")} 套小测</div>
+        </div>
+        <img src="books.svg" alt="" width="212" height="170" />
+      </section>
+      ${latest ? `<button class="resume surface" data-resume="${latest.c.id}">
+        <span class="resume-icon">${icon("play")}</span>
+        <span><strong>继续练习</strong><span class="muted">${esc(latest.c.title)} · 第 ${latest.last.index + 1} 题</span></span>
+        ${icon("right")}
+      </button>` : ""}
+      <div class="section-heading"><h2>我的科目</h2><span class="muted">共 ${all.length} 门</span></div>
+      <div class="course-grid">${cards}</div>
+      <footer>${icon("shield")}记录仅保存在本机<button class="text-btn" id="backup">备份与恢复</button></footer>`;
   }
 
-  // ==================== COURSE HOME ====================
+  function ring(pct, label) {
+    return `<div class="ring" role="img" aria-label="${label} ${pct}%">
+      <svg viewBox="0 0 100 100" aria-hidden="true">
+        <circle cx="50" cy="50" r="44" />
+        <circle cx="50" cy="50" r="44" pathLength="100" stroke-dasharray="${pct} 100" ${pct ? "" : 'opacity="0"'}/>
+      </svg>
+      <span><strong>${pct}<small>%</small></strong>${label}</span>
+    </div>`;
+  }
+
   function renderHome() {
-    const qsAll = activeCourse.questions;
-    const total = qsAll.length;
-    const done = qsAll.filter(q => state.answers[q.id]?.submitted).length;
-    const ok = qsAll.filter(q => isAnsweredCorrect(q, state.answers[q.id]) === true).length;
-    const acc = done ? Math.round((ok / done) * 100) : 0;
-
-    const topicCards = activeCourse.topics.map(t => {
-      const qs = qsAll.filter(q => q.topic === t.id);
-      const tDone = qs.filter(q => state.answers[q.id]?.submitted).length;
-      const pct = qs.length ? Math.round((tDone / qs.length) * 100) : 0;
-      const typeSet = [...new Set(qs.map(x => TYPE_MAP[x.type].short))].join(" / ");
-      return `
-        <div class="card clickable" data-open-topic="${t.id}">
-          <div class="row-between">
-            <span class="tag tag-type">第 ${t.id} 章</span>
-            <span class="muted">${tDone}/${qs.length}</span>
-          </div>
-          <div style="font-size:15.5px;font-weight:700;margin-top:8px;">${escapeHtml(t.title)}</div>
-          <div class="muted" style="margin:4px 0 10px;">含：${typeSet}</div>
-          <div class="progress-track"><div class="progress-fill" style="width:${pct}%"></div></div>
-        </div>
-      `;
+    const s = stats(course);
+    const byType = route.group === "types";
+    const groups = byType
+      ? [...new Set(course.questions.map(q => q.type))].map(id => ({
+        id, title: typeLabel(course, id), questions: course.questions.filter(q => q.type === id)
+      }))
+      : course.topics.map(t => ({ ...t, questions: course.questions.filter(q => q.topic === t.id) }));
+    const lines = groups.map(({ id, title, questions }, i) => {
+      const done = questions.filter(q => data.answers[q.id]?.submitted).length;
+      const complete = done === questions.length;
+      const last = data.positions[filterKey({ ...ALL, [byType ? "type" : "topic"]: id })];
+      return `<button class="chapter" data-${byType ? "practice" : "open-topic"}="${id}">
+        <span class="chapter-num ${complete ? "complete" : ""}">${complete ? icon("check") : String(i + 1).padStart(2, "0")}</span>
+        <span class="chapter-content">
+          <strong>${esc(title)}</strong>
+          <span class="chapter-progress">${progress(done, questions.length)}${done} / ${questions.length} 题</span>
+        </span>
+        ${last && !complete ? '<span class="continue-label">继续</span>' : ""}${icon("right")}
+      </button>`;
     }).join("");
-
     $app.innerHTML = `
-      <div class="toolbar">
-        <button class="btn" id="backToCourses">← 科目列表</button>
-      </div>
-      <div class="page-header">
-        <h1>${escapeHtml(activeCourse.title)}</h1>
-        <p>${escapeHtml(activeCourse.desc)}</p>
-      </div>
-      <div class="stats-strip">
-        <div class="stat-box"><div class="stat-val">${total}</div><div class="stat-label">专题题量</div></div>
-        <div class="stat-box"><div class="stat-val">${done}</div><div class="stat-label">已练习</div></div>
-        <div class="stat-box"><div class="stat-val">${acc}%</div><div class="stat-label">掌握率</div></div>
-        <div class="stat-box"><div class="stat-val" style="color:var(--bad);">${state.mistakes.length}</div><div class="stat-label">待复习错题</div></div>
-      </div>
-      <div class="grid-2">
-        <div class="card clickable" id="startTopicMode">
-          <div style="font-size:17px;font-weight:700;">专题练习</div>
-          <div class="muted" style="margin-top:6px;">按章节、题型与难度自由筛选，每题提交即看解析与踩分点。</div>
+      <section class="overview subject-hero">
+        <div class="hero-content">
+          <div class="completed">已练 <strong>${s.done}</strong> / ${s.total} 题</div>
+          <div class="hero-note">正确率 ${s.graded ? percent(s.ok, s.graded) + "%" : "—"}<span class="sep">·</span>错题 ${s.mistakes} 道</div>
+          <button class="btn primary" id="startTopicMode">${data.last ? "继续练习" : "开始练习"}${icon("arrow")}</button>
         </div>
-        <div class="card clickable" id="startExamMode">
-          <div style="font-size:17px;font-weight:700;">整套模考</div>
-          <div class="muted" style="margin-top:6px;">按套练习六类题型，作答过程不显示答案，交卷后统一出分与复盘。</div>
-        </div>
+        ${ring(percent(s.done, s.total), "练习进度")}
+      </section>
+      <div class="section-heading">
+        <h2>专题练习</h2>
+        <button class="text-btn" id="openFilters">${icon("filter")}自选练习</button>
       </div>
-      ${activeCourse.id === "fa" ? `
-        <div class="practice-links">
-          <button class="btn btn-primary" data-practice="big">🔥 65分主观大题 · 15 题</button>
-          <button class="btn" data-practice="fill">📝 高频填空 · 15 题</button>
-          <button class="btn" data-practice="single">单选专练 · 30 题</button>
-          <button class="btn" data-practice="worked">例题精讲 · 42 题</button>
-          <button class="btn" data-practice="followup">变式追问 · 70 题</button>
-        </div>` : ""}
-      ${activeCourse.id === "bdg" ? `
-        <div class="practice-links">
-          <button class="btn btn-primary" data-practice="case">🏆 20分脏表案例 · 8 套</button>
-          <button class="btn" data-practice="fill">✏️ 30分高频填空 · 45 空</button>
-          <button class="btn" data-practice="short">✍️ 30分必背简答 · 15 题</button>
-          <button class="btn" data-practice="single">📝 20分单选专练 · 50 题</button>
-        </div>` : ""}
-      ${activeCourse.quizPapers ? `
-        <button class="card clickable quiz-entry" id="startQuizMode">
-          <span class="tag tag-type">${escapeHtml(activeCourse.quizMeta?.tag || "第 4 章 · 长期负债")}</span>
-          <strong>${escapeHtml(activeCourse.quizMeta?.title || "第四章专项计时小测（中文版） →")}</strong>
-          <span class="muted">${escapeHtml(activeCourse.quizMeta?.subtitle || "5 套独立卷 · 每套 5 道选择 + 10 道判断")} · 已完成 ${activeCourse.quizPapers.filter(p => state.examHistory[p.id]).length}/${activeCourse.quizPapers.length}</span>
-        </button>` : ""}
-      <div class="section-title">按章节专题进入</div>
-      <div class="grid-3">${topicCards}</div>
-    `;
-
-    document.getElementById("backToCourses").onclick = () => navigate("courses");
-    document.getElementById("startTopicMode").onclick = () => navigate("topic");
-    document.getElementById("startQuizMode")?.addEventListener("click", () => navigate("quiz"));
-    document.getElementById("startExamMode").onclick = () => navigate("exam");
-    document.querySelectorAll("[data-practice]").forEach(btn => {
-      btn.onclick = () => openCourse(activeCourse.id, "topic", btn.dataset.practice);
-    });
-    document.querySelectorAll("[data-open-topic]").forEach(el => {
-      el.onclick = () => {
-        currentTopic = el.dataset.openTopic;
-        currentType = "all";
-        currentDiff = "all";
-        currentQIdx = 0;
-        navigate("topic");
-      };
-    });
+      <div class="segments" aria-label="练习分组">
+        <button data-group="chapters" aria-pressed="${!byType}">按章节</button>
+        <button data-group="types" aria-pressed="${byType}">按题型</button>
+      </div>
+      <div class="surface chapters">${lines}</div>`;
   }
 
-  // ==================== TOPIC PRACTICE ====================
-  function getFilteredTopicQuestions() {
-    return activeCourse.questions.filter(q => {
-      const okTopic = currentTopic === "all" || q.topic === currentTopic;
-      const okType = currentType === "all" || q.type === currentType;
-      const okDiff = currentDiff === "all" || q.diff === currentDiff;
-      return okTopic && okType && okDiff;
-    });
+  function openPractice(filter, fromMistakes = false) {
+    const { topic, type, diff } = { ...ALL, ...filter };
+    go({ course: course.id, page: "topic", topic, type, diff, fromMistakes });
   }
 
-  function renderQuestionBody(q, rec, modePrefix) {
-    const submitted = !!rec.submitted;
-    if (!isSubjective(q)) {
-      const opts = q.options.map((opt, i) => {
-        let cls = "option";
-        if (submitted) {
-          if (i === q.answer) cls += " correct";
-          else if (i === rec.choice && rec.choice !== q.answer) cls += " wrong";
-        } else if (i === rec.choice) cls += " selected";
-        const keyLabel = q.type === "judge" ? (i === 0 ? "√" : "×") : LETTERS[i];
-        return `<button class="${cls}" data-${modePrefix}pick="${i}" ${submitted ? "disabled" : ""}><span class="opt-key">${keyLabel}</span><span>${escapeHtml(opt)}</span></button>`;
-      }).join("");
-
-      const exp = submitted ? `
-        <div class="explain-box ${rec.choice === q.answer ? "ok" : "bad"}">
-          <div class="explain-title">${rec.choice === q.answer ? "回答正确" : `回答错误 · 正确答案：${q.type === "judge" ? q.options[q.answer] : LETTERS[q.answer]}`}</div>
-          <div>${escapeHtml(q.explain)}</div>
-          <div class="muted" style="margin-top:6px;">来源：${escapeHtml(q.source)}</div>
-        </div>
-      ` : "";
-      return `<div class="options">${opts}</div>${exp}`;
-    }
-
-    // Subjective question (ra, sql, short, design)
-    const isMono = q.type === "ra" || q.type === "sql";
-    const textVal = rec.text || "";
-    const placeholder = q.section ? "先写出你的思路或计算过程，再提交核对。"
-      : q.type === "fill" ? "在此填写空格答案（支持中文或拼写准确的英文术语）..."
-      : q.type === "big" ? "在此写出完整计算过程与借贷会计分录（提交后对照标准答案与踩分点自评）..."
-      : q.type === "case" ? "请按【① 逐项识别质量问题及对应维度 → ② 逐类阐述治理基本思路 → ③ 根因分析与源头防控】作答..."
-      : q.type === "ra" ? "在此输入你的关系代数表达式（如 π_{Sno}(σ_{Cno='2'}(SC))）..."
-      : q.type === "sql" ? "在此编写 SQL 语句..."
-      : q.type === "design" ? "在此写出关系模式、主码（加下划线说明）及外码..."
-      : "在此输入答案、分录或计算过程...";
-
-    const reveal = submitted ? `
-      <div class="explain-box ${rec.selfOk === true ? "ok" : rec.selfOk === false ? "bad" : ""}">
-        <div class="explain-title">参考答案与踩分点</div>
-        <div class="model-answer ${isMono ? "mono" : ""}">${formatModelHtml(q.modelAnswer)}</div>
-        ${Array.isArray(q.keywords) && q.keywords.length ? `<div class="kw-list">${q.keywords.map(k => `<span class="kw-chip">${escapeHtml(k)}</span>`).join("")}</div>` : ""}
-        ${renderExplanation(q)}
-        <div class="muted" style="margin-top:6px;">来源：${escapeHtml(q.source)}</div>
-        <div class="self-grade-row">
-          <button class="btn ${rec.selfOk === true ? "btn-ok" : ""}" data-${modePrefix}grade="1">我写对了</button>
-          <button class="btn ${rec.selfOk === false ? "btn-bad" : ""}" data-${modePrefix}grade="0">写错了（加入错题本）</button>
-        </div>
-      </div>
-    ` : "";
-
-    return `
-      <textarea class="answer-textarea ${isMono ? "mono" : ""}" id="${modePrefix}TextInput" placeholder="${placeholder}" ${submitted ? "readonly" : ""}>${escapeHtml(textVal)}</textarea>
-      ${reveal}
-    `;
+  function resumeFromLibrary(id) {
+    const last = record(id).last;
+    if (!last) return go(homeOf(id));
+    rememberScroll();
+    const { topic, type, diff } = last;
+    const target = { course: id, page: "topic", topic, type, diff };
+    setEntry(parent(target));
+    setEntry(target);
+    show(target);
   }
 
-  function renderTopic() {
-    const list = getFilteredTopicQuestions();
-    if (currentQIdx >= list.length) currentQIdx = 0;
-    const q = list[currentQIdx];
+  function rememberPractice() {
+    const { topic, type, diff, index } = route;
+    data.positions[filterKey(route)] = current.id;
+    data.last = { topic, type, diff, index, at: Date.now() };
+    save();
+  }
 
-    const chapterOptions = [
-      `<option value="all" ${currentTopic === "all" ? "selected" : ""}>全部章节（${activeCourse.questions.length} 题）</option>`,
-      ...activeCourse.topics.map(t => {
-        const qs = activeCourse.questions.filter(x => x.topic === t.id);
-        const done = qs.filter(x => state.answers[x.id]?.submitted).length;
-        return `<option value="${t.id}" ${currentTopic === t.id ? "selected" : ""}>${t.id} ${escapeHtml(t.title)}（${done}/${qs.length}）</option>`;
-      })
-    ].join("");
+  // ---------- Question content shared by practice, retries and paper review ----------
+  // Only format the small subset of markup used by the question banks.
+  function renderSolution(text) {
+    const inline = value => esc(value).replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
+      .replace(/&lt;u&gt;(.*?)&lt;\/u&gt;/g, "<u>$1</u>");
+    const input = String(text || "");
+    if (!/(^|\n)\|/.test(input)) return inline(input);
+    return input.split(/\n\n+/).map(block => {
+      if (!block.startsWith("|")) return `<p>${inline(block)}</p>`;
+      const rows = block.split("\n").map(line => line.slice(1, -1).split("|").map(s => inline(s.trim())));
+      const [head, , ...body] = rows;
+      return `<div class="solution-table" tabindex="0" role="region" aria-label="表格，可横向滚动">
+        <table><thead><tr>${head.map(cell => `<th scope="col">${cell}</th>`).join("")}</tr></thead>
+        <tbody>${body.map(row => `<tr>${row.map(cell => `<td>${cell}</td>`).join("")}</tr>`).join("")}</tbody></table>
+      </div><small class="scroll-tip">${icon("wide")}左右滑动查看完整表格</small>`;
+    }).join("");
+  }
 
-    const typeSeg = [
-      ["all", "全部题型"],
-      ...Object.entries(TYPE_MAP)
-        .filter(([type]) => activeCourse.questions.some(q => q.type === type))
-        .map(([type, info]) => [type, info.short])
-    ].map(([v, l]) => `<button class="seg-btn ${currentType === v ? "active" : ""}" data-type="${v}">${l}</button>`).join("");
+  function meta(q, index, total) {
+    return `<div class="q-meta">
+      <div class="q-index"><strong>${index + 1}</strong> / ${total}</div>
+      <span class="tag">${typeLabel(course, q.type)}${q.section ? " · " + esc(q.section) : ""}</span>
+      <span class="difficulty ${q.diff}">${DIFF[q.diff]}</span>
+    </div>`;
+  }
 
-    const diffSeg = [
-      ["all", "全部难度"], ["easy", "简单"], ["medium", "中档"], ["hard", "挑战"]
-    ].map(([v, l]) => `<button class="seg-btn ${currentDiff === v ? "active" : ""}" data-diff="${v}">${l}</button>`).join("");
+  function optionLetter(q, i) {
+    return q.type === "judge" ? (i ? "×" : "√") : String.fromCharCode(65 + i);
+  }
 
-    let bodyHtml = "";
-    if (!q) {
-      bodyHtml = `<div class="card" style="text-align:center;padding:36px 20px;color:var(--muted);">当前筛选条件下暂无题目，请切换其他章节、题型或难度。</div>`;
-    } else {
-      const rec = state.answers[q.id] || {};
-      const submitted = !!rec.submitted;
-      const doneInList = list.filter(item => state.answers[item.id]?.submitted).length;
-      const pct = list.length ? Math.round((doneInList / list.length) * 100) : 0;
+  function options(q, value, revealed = false) {
+    return `<div class="options">${q.options.map((label, i) => {
+      const chosen = i === value;
+      const status = revealed ? (i === q.answer ? "correct" : chosen ? "wrong" : "") : chosen ? "selected" : "";
+      const note = status === "correct" ? "正确答案" : status === "wrong" ? "你的答案，错误" : "";
+      return `<button class="option ${status}" data-pick="${i}" aria-pressed="${chosen}" ${revealed ? "disabled" : ""}>
+        <span class="opt-key">${optionLetter(q, i)}</span>
+        <span class="opt-text">${esc(label)}</span>
+        ${note ? `<span class="sr-only">${note}</span>${icon(status === "wrong" ? "error" : "success")}` : ""}
+      </button>`;
+    }).join("")}</div>`;
+  }
 
-      const sheetHtml = list.map((item, idx) => {
-        const r = state.answers[item.id];
-        const ok = isAnsweredCorrect(item, r);
-        let cls = "sheet-num";
-        if (idx === currentQIdx) cls += " current";
-        if (ok === true) cls += " ok";
-        else if (ok === false) cls += " bad";
-        else if (r?.submitted) cls += " answered";
-        return `<button class="${cls}" data-jump="${idx}">${idx + 1}</button>`;
-      }).join("");
-
-      bodyHtml = `
-        <div class="quiz-layout">
-          <div class="card q-card">
-            <div>
-              <div class="row-between muted" style="font-size:12px;margin-bottom:5px;">
-                <span>本组进度 ${doneInList} / ${list.length}</span><span>${pct}%</span>
-              </div>
-              <div class="progress-track"><div class="progress-fill" style="width:${pct}%"></div></div>
-            </div>
-            <div class="q-meta">
-              <span class="tag tag-type">${TYPE_MAP[q.type].label}${q.section ? " · " + escapeHtml(q.section) : ""}</span>
-              <span class="tag ${DIFF_MAP[q.diff].cls}">${DIFF_MAP[q.diff].label}</span>
-              <span>第 ${currentQIdx + 1} / ${list.length} 题</span>
-            </div>
-            <div class="q-stem">${renderStem(q.stem)}</div>
-            ${renderQuestionBody(q, rec, "t")}
-            <div class="actions">
-              <div style="display:flex;gap:8px;">
-                <button class="btn" id="prevQ" ${currentQIdx === 0 ? "disabled" : ""}>上一题</button>
-                <button class="btn" id="nextQ" ${currentQIdx === list.length - 1 ? "disabled" : ""}>下一题</button>
-              </div>
-              <div style="display:flex;gap:8px;">
-                ${submitted
-                  ? `<button class="btn" id="redoQ">重做本题</button>`
-                  : `<button class="btn btn-primary" id="submitQ" ${!isSubjective(q) && rec.choice === undefined ? "disabled" : ""}>${isSubjective(q) ? "提交并对照答案" : "提交本题"}</button>`
-                }
-              </div>
-            </div>
-          </div>
-
-          <aside class="card">
-            <div style="font-weight:700;font-size:13.5px;">答题卡</div>
-            <div class="sheet-grid">${sheetHtml}</div>
-            <button class="btn" id="resetTopic" style="width:100%;margin-top:6px;">重置当前筛选记录</button>
-          </aside>
-        </div>
-      `;
-    }
-
-    $app.innerHTML = `
-      <div class="card filter-panel">
-        <select class="chapter-select" id="chapterSelect" aria-label="选择章节">${chapterOptions}</select>
-        <div class="filter-row">
-          <div class="seg-scroll" aria-label="筛选题型">${typeSeg}</div>
-          <div class="seg-scroll" aria-label="筛选难度">${diffSeg}</div>
-        </div>
-      </div>
-      ${bodyHtml}
-    `;
-
-    document.getElementById("chapterSelect").onchange = (e) => { currentTopic = e.target.value; currentQIdx = 0; renderTopic(); };
-    document.querySelectorAll("[data-type]").forEach(b => { b.onclick = () => { currentType = b.dataset.type; currentQIdx = 0; renderTopic(); }; });
-    document.querySelectorAll("[data-diff]").forEach(b => { b.onclick = () => { currentDiff = b.dataset.diff; currentQIdx = 0; renderTopic(); }; });
-    if (!q) return;
-
-    document.querySelectorAll("[data-tpick]").forEach(b => {
-      b.onclick = () => { state.answers[q.id] = { choice: Number(b.dataset.tpick), submitted: false }; saveCourseData(); renderTopic(); };
-    });
-    const tInput = document.getElementById("tTextInput");
-    if (tInput) {
-      tInput.oninput = () => { state.answers[q.id] = { text: tInput.value, submitted: false }; saveCourseData(); };
-    }
-    document.querySelectorAll("[data-tgrade]").forEach(b => {
-      b.onclick = () => {
-        const ok = b.dataset.tgrade === "1";
-        state.answers[q.id] = { ...(state.answers[q.id] || {}), submitted: true, selfOk: ok };
-        setMistake(q.id, ok);
-        renderTopic();
-      };
-    });
-    const subBtn = document.getElementById("submitQ");
-    if (subBtn) {
-      subBtn.onclick = () => {
-        const rec = state.answers[q.id] || {};
-        if (!isSubjective(q) && rec.choice === undefined) return;
-        rec.submitted = true;
-        state.answers[q.id] = rec;
-        saveCourseData();
-        if (!isSubjective(q)) setMistake(q.id, rec.choice === q.answer);
-        renderTopic();
-      };
-    }
-    const redoBtn = document.getElementById("redoQ");
-    if (redoBtn) redoBtn.onclick = () => { delete state.answers[q.id]; saveCourseData(); renderTopic(); };
-    function goToPracticeQuestion(index) {
-      currentQIdx = index;
-      renderTopic();
-      document.querySelector(".q-card")?.scrollIntoView?.({ block: "start" });
-    }
-    document.getElementById("prevQ").onclick = () => { if (currentQIdx > 0) { goToPracticeQuestion(currentQIdx - 1); } };
-    document.getElementById("nextQ").onclick = () => { if (currentQIdx < list.length - 1) { goToPracticeQuestion(currentQIdx + 1); } };
-    document.querySelectorAll("[data-jump]").forEach(b => { b.onclick = () => { goToPracticeQuestion(Number(b.dataset.jump)); }; });
-    document.getElementById("resetTopic").onclick = () => {
-      if (!confirm("确定清空当前筛选范围内的做题记录吗？")) return;
-      list.forEach(item => delete state.answers[item.id]);
-      saveCourseData();
-      currentQIdx = 0;
-      renderTopic();
+  function inputBox(q, readonly = false) {
+    const placeholder = {
+      fill: "填写你的答案", sql: "在此编写 SQL 语句", ra: "写出关系代数表达式",
+      design: "写出关系模式、主码和外码", big: "写出计算过程和会计分录",
+      case: course.id === "bdg" ? "逐项说明质量问题、治理思路和根因防控措施" : "写出分析思路和答案"
     };
+    return `<label class="answer-label" for="answerText">我的答案</label>
+      <textarea id="answerText" class="answer-textarea ${isCode(q) ? "mono" : ""}" rows="${q.type === "fill" ? 2 : 5}"
+        placeholder="${readonly ? "未作答" : placeholder[q.type] || "写下你的思路或解题过程"}"
+        ${readonly ? "readonly" : ""}></textarea>`;
   }
 
-  // ==================== FULL MOCK EXAM (6 TYPES) ====================
-  function startPaper(paper) {
-    stopTimer();
-    activePaper = paper;
-    examAnswers = {};
-    examSelfGrade = {};
-    examSubmitted = false;
-    examQIdx = 0;
-    examFilterWrong = false;
-    examSecondsLeft = paper.minutes * 60;
-    examTimer = setInterval(() => {
-      if (examSecondsLeft > 0) {
-        examSecondsLeft--;
-        const t = document.getElementById("examTimer");
-        if (t) t.textContent = formatTime(examSecondsLeft);
-      } else stopTimer();
-    }, 1000);
-    renderExam();
+  function solution(q, answer, review = false) {
+    const ok = grade(q, answer);
+    const objective = !isSubjective(q);
+    const status = ok === null ? "" : ok ? "ok" : "bad";
+    const correct = !objective ? "" : q.type === "judge" ? q.options[q.answer] : optionLetter(q, q.answer);
+    const chosen = answer.choice == null ? "未作答" : "回答错误";
+    return `<section class="explain-box ${status}" tabindex="-1">
+      ${objective ? `<div class="explain-title">${icon(ok ? "success" : "error")}
+        ${ok ? "回答正确" : `${chosen}，正确答案为 ${esc(correct)}`}
+      </div>` : `
+        <h3>参考答案与踩分点</h3>
+        <div class="model-answer ${isCode(q) ? "mono" : ""}">${renderSolution(q.modelAnswer)}</div>
+        ${q.keywords?.length ? `<div class="keywords">${q.keywords.map(k => `<span>${esc(k)}</span>`).join("")}</div>` : ""}
+        <h3>${q.section ? "逐步解析" : "解析"}</h3>`}
+      <div class="explanation">${renderSolution(q.explain)}</div>
+      ${q.related ? `<details><summary>回看本节例题 ${esc(q.section)}</summary>${renderSolution(q.related)}</details>` : ""}
+      ${q.source ? `<div class="source">来源 · ${esc(q.source)}</div>` : ""}
+      ${objective ? "" : `<div class="self-grade">
+        <button class="btn" data-grade="0" data-qid="${q.id}" aria-pressed="${ok === false}">${icon("close")}${route.page === "retry" ? "还需复习" : "加入错题本"}</button>
+        <button class="btn" data-grade="1" data-qid="${q.id}" aria-pressed="${ok === true}">${icon("check")}${route.page === "retry" ? "已掌握" : review ? "自评正确" : "我答对了"}</button>
+      </div>`}
+    </section>`;
+  }
+
+  // ---------- Answer workspace ----------
+  function practiceRecord() {
+    return route.page === "retry" ? data.retry : data.answers;
+  }
+
+  function questionHeader() {
+    if (session) {
+      return `<div class="context-line paper-status"><span class="ellipsis">${esc(paper.title.split("｜")[0])}</span>
+        <span class="timer">${icon("clock")}<span id="examTimer">${clockText(session.remaining)}</span></span></div>`;
+    }
+    if (route.page === "retry") {
+      return `<div class="context-line"><span class="ellipsis">第 ${esc(current.topic)} 章 · ${esc(topicTitle(course, current.topic))}</span>
+        ${data.retry[current.id]?.submitted ? `<button class="text-btn" id="redoQ">${icon("refresh")}再练一次</button>` : ""}</div>`;
+    }
+    const filters = [topicTitle(course, route.topic)];
+    if (route.type !== "all") filters.push(typeLabel(course, route.type));
+    if (route.diff !== "all") filters.push(DIFF[route.diff]);
+    return `<button class="context-line" id="openFilters">
+      <span class="ellipsis">${esc(filters.join(" · "))}</span>
+      <span class="filter-link">${icon("filter")}筛选</span>
+    </button>`;
+  }
+
+  function renderPractice() {
+    const retry = route.page === "retry";
+    items = retry ? data.mistakes.map(id => questionsById.get(course.id).get(id)) : filterQuestions(course, route);
+    if (!items.length) {
+      current = null;
+      $("openSheet").hidden = true;
+      $theme.hidden = false;
+      $app.innerHTML = retry
+        ? emptyState("success", "本轮错题已复习完", "已经掌握的题目已移出错题本。", "finishRetry", "返回错题本")
+        : questionHeader() + emptyState("filter", "没有符合条件的题目", "可以换个章节，或扩大题型和难度范围。", "allFilters", "练习全部题目");
+      return;
+    }
+    const previous = retry ? data.retryPosition : data.positions[filterKey(route)];
+    const savedIndex = items.findIndex(q => q.id === previous);
+    const index = route.index ?? Math.max(0, savedIndex);
+    if (index !== route.index || index >= items.length) patchRoute({ index: Math.min(index, items.length - 1) });
+    current = items[route.index];
+    if (retry) {
+      data.retryPosition = current.id;
+      save();
+    } else {
+      rememberPractice();
+    }
+    renderQuestion();
+  }
+
+  function countDone() {
+    return items.filter(q => session ? answered(session.answers[q.id]) : practiceRecord()[q.id]?.submitted).length;
+  }
+
+  function renderQuestion() {
+    const q = current;
+    const index = session ? session.index : route.index;
+    const record = session ? {} : practiceRecord()[q.id] || {};
+    const answer = session ? session.answers[q.id] : isSubjective(q) ? record.text : record.choice;
+    const submitted = !!record.submitted;
+    const last = index === items.length - 1;
+    const retry = route.page === "retry";
+    const done = countDone();
+    const input = isSubjective(q) ? inputBox(q, submitted) : options(q, answer, submitted);
+    const next = last ? (session ? "交卷" : submitted ? "完成" : "下一题") : "下一题";
+    const nextPrimary = session || submitted;
+    let action;
+    if (session) {
+      action = last ? `<button class="btn secondary" id="sheetBottom">${icon("grid")}答题卡</button>`
+        : `<button class="btn secondary" id="submitExamBtn">交卷</button>`;
+    } else if (submitted) {
+      action = retry
+        ? `<button class="btn secondary" id="removeMistake">${icon("check")}已掌握</button>`
+        : `<button class="btn secondary" id="redoQ">${icon("refresh")}重做</button>`;
+    } else {
+      action = `<button class="btn primary" id="submitQ" ${!isSubjective(q) && answer === undefined ? "disabled" : ""}>${isSubjective(q) ? "对照答案" : "提交本题"}</button>`;
+    }
+    $app.innerHTML = `
+      <div class="workspace">
+        ${questionHeader()}
+        <article class="q-card surface">
+          <div class="q-progress">
+            ${progress(done, items.length)}<span id="answeredCount">${session ? "已答" : "已练"} ${done} / ${items.length}</span>
+          </div>
+          ${meta(q, index, items.length)}
+          <h2 class="sr-only">第 ${index + 1} 题</h2>
+          <div class="q-stem" tabindex="-1">${renderSolution(q.stem)}</div>
+          ${input}
+          ${submitted ? solution(q, record) : ""}
+        </article>
+        <div class="action-bar">
+          <div class="actions">
+            <button class="btn step" id="prevQ" ${index === 0 ? "disabled" : ""}>${icon("left")}上一题</button>
+            ${action}
+            <button class="btn ${nextPrimary ? "primary" : "step"}" id="nextQ" ${last && !nextPrimary ? "disabled" : ""}>${next}${last && nextPrimary ? "" : icon("right")}</button>
+          </div>
+        </div>
+      </div>`;
+    // Restore the exact draft, including leading newlines and SQL comparison signs.
+    if (isSubjective(q)) $("answerText").value = answer || "";
+  }
+
+  function goToQuestion(index) {
+    if (index < 0 || index >= items.length) return;
+    if (session) {
+      session.index = index;
+      current = items[index];
+      savePaper();
+      renderQuestion();
+    } else {
+      patchRoute({ index, scroll: 0 });
+      renderPractice();
+    }
+    window.scrollTo({ top: 0, behavior: "instant" });
+    document.querySelector(".q-stem")?.focus?.({ preventScroll: true });
+  }
+
+  function editAnswer(value) {
+    if (session) {
+      session.answers[current.id] = value;
+      savePaper();
+      const done = countDone();
+      $("answeredCount").textContent = `已答 ${done} / ${items.length}`;
+      document.querySelector(".q-progress .track span").style.width = percent(done, items.length) + "%";
+    } else {
+      practiceRecord()[current.id] = isSubjective(current)
+        ? { text: value, submitted: false } : { choice: value, submitted: false };
+      save();
+      $("submitQ").disabled = false;
+    }
+  }
+
+  function submitQuestion() {
+    const q = current;
+    const answers = practiceRecord();
+    const answer = answers[q.id] || {};
+    if (answer.submitted || (!isSubjective(q) && answer.choice === undefined)) return;
+    answer.submitted = true;
+    answers[q.id] = answer;
+    if (route.page === "topic" && !isSubjective(q)) markMistake(q.id, answer.choice !== q.answer);
+    save();
+    renderQuestion();
+    const feedback = document.querySelector(".explain-box");
+    feedback.focus({ preventScroll: true });
+    feedback.scrollIntoView({ block: "nearest" });
+  }
+
+  function selfGrade(qid, ok) {
+    if (session) {
+      session.grades[qid] = ok;
+      markMistake(qid, !ok);
+      save();
+      renderReview();
+    } else {
+      if (ok && route.page === "retry") return removeMistake();
+      practiceRecord()[qid].selfOk = ok;
+      if (route.page === "topic") markMistake(qid, !ok);
+      save();
+      // Do not collapse an open worked example when grading.
+      const panel = document.querySelector(".explain-box");
+      panel.classList.toggle("ok", ok);
+      panel.classList.toggle("bad", !ok);
+      panel.querySelectorAll("[data-grade]").forEach(b =>
+        b.setAttribute("aria-pressed", String((b.dataset.grade === "1") === ok)));
+    }
+    notify(ok ? "已标记为正确" : route.page === "retry" ? "已保留在错题本" : "已加入错题本");
+  }
+
+  function resetGroup() {
+    const key = filterKey(route);
+    for (const q of items) delete data.answers[q.id];
+    delete data.positions[key];
+    save();
+    goToQuestion(0);
+    notify("本组练习进度已重置");
+  }
+
+  // ---------- Mistake notebook ----------
+  function emptyState(symbol, title, desc, id, label) {
+    return `<section class="empty surface">
+      <span class="empty-icon">${icon(symbol)}</span><h2>${title}</h2>
+      <p class="muted">${desc}</p>
+      <button id="${id}" class="btn primary">${label}${icon("arrow")}</button>
+    </section>`;
+  }
+
+  function renderMistakes() {
+    const mistakes = data.mistakes.map(id => questionsById.get(course.id).get(id));
+    if (!mistakes.length) {
+      $app.innerHTML = emptyState("success", "暂时没有错题", "答错的题目和自评需复习的主观题会收在这里。", "practiceFromEmpty", "去专题练习");
+      return;
+    }
+    $app.innerHTML = `
+      <div class="section-heading first">
+        <h2>错题本 <small>${mistakes.length} 题</small></h2>
+        <button class="text-btn danger" id="clearMistakes">${icon("trash")}清空</button>
+      </div>
+      <button class="btn primary wide" id="startRetry">${icon("refresh")}${data.retryPosition ? "继续重练" : "开始重练"}</button>
+      <div class="chapters surface mistake-list">${mistakes.map((q, i) => `
+        <button class="mistake-row" data-retry="${i}">
+          <span class="mistake-info">
+            <span class="muted">${typeLabel(course, q.type)}<span class="sep">·</span>第 ${esc(q.topic)} 章</span>
+            <span class="summary">${esc(q.stem.split("\n\n|")[0])}</span>
+          </span>${icon("right")}
+        </button>`).join("")}</div>`;
+  }
+
+  function removeMistake() {
+    markMistake(current.id, false);
+    data.retryPosition = null;
+    save();
+    if (data.mistakes.length) {
+      patchRoute({ index: Math.min(route.index, data.mistakes.length - 1) });
+      renderPractice();
+      window.scrollTo({ top: 0 });
+    } else goBack();
+    notify("已移出错题本");
+  }
+
+  // ---------- Timed papers ----------
+  function renderPapers() {
+    const quiz = route.page === "quiz";
+    const papers = listOf(course, route.page);
+    const heading = quiz ? (course.quizMeta?.title || "第四章专项计时小测（中文版）").replace(/\s*→$/, "") : "整套模考";
+    const completed = papers.filter(p => data.examHistory[p.id]).length;
+    $app.innerHTML = `
+      <div class="section-heading first"><h2>${esc(heading)}</h2></div>
+      <p class="page-note">已完成 ${completed} / ${papers.length} 套<span class="sep">·</span>返回时自动暂停并保存</p>
+      <div class="paper-grid">${papers.map((p, i) => {
+        const result = data.examHistory[p.id];
+        const saved = data.sessions[p.id];
+        const paused = saved && !saved.submitted;
+        const count = p.questionIds.length;
+        const n = saved ? p.questionIds.filter(qid => answered(saved.answers[qid])).length : 0;
+        const score = result ? `上次客观题 ${result.objCorrect} / ${result.objTotal}` : "未作答";
+        const status = paused ? `已暂停 · 已答 ${n} / ${count}` : score;
+        const [title, sub] = p.title.split("｜");
+        return `<section class="paper-card surface ${paused ? "paused" : ""}">
+          <div class="paper-kicker">
+            <span class="tag">${esc(p.badge)}</span>
+            <span class="muted">${icon("clock")}${paused ? "剩余 " + clockText(saved.remaining) : p.minutes + " 分钟"}</span>
+          </div>
+          <h3>${esc(title)}${sub ? `<span>${esc(sub)}</span>` : ""}</h3>
+          <p class="muted">${esc(p.subtitle)}</p>
+          <details><summary>试卷说明${icon("down")}</summary><p>${esc(p.desc)}</p></details>
+          ${paused ? progress(n, count) : ""}
+          <div class="paper-action"><span class="muted">${status}</span>
+          <button class="btn ${paused || (!saved && i === 0) ? "primary" : "secondary"}" data-paper="${p.id}">
+            ${paused ? "继续作答" : saved ? "查看复盘" : quiz ? "开始小测" : "开始模考"}${icon("arrow")}
+          </button></div>
+        </section>`;
+      }).join("")}</div>`;
+  }
+
+  function setupPaper(reset = false) {
+    paper = listOf(course, route.list).find(p => p.id === route.paper);
+    paperQuestions = paper.questionIds.map(id => questionsById.get(course.id).get(id)).filter(Boolean);
+    if (reset || !data.sessions[paper.id]) {
+      data.sessions[paper.id] = { answers: {}, grades: {}, submitted: false, index: 0, remaining: paper.minutes * 60000 };
+    }
+    session = data.sessions[paper.id];
+    session.index = Math.min(session.index, paperQuestions.length - 1);
+    if (!session.submitted) {
+      save();
+      resumeClock();
+    }
+  }
+
+  function savePaper() {
+    if (timer) session.remaining = Math.max(0, deadline - Date.now());
+    save();
+  }
+
+  function pauseClock() {
+    if (!timer) return;
+    clearInterval(timer);
+    savePaper();
+    timer = null;
+  }
+
+  function resumeClock() {
+    if (timer || !session || session.submitted || !session.remaining || document.hidden) return;
+    deadline = Date.now() + session.remaining;
+    let lastSave = Date.now();
+    timer = setInterval(() => {
+      const now = Date.now();
+      session.remaining = Math.max(0, deadline - now);
+      const time = $("examTimer");
+      if (time) time.textContent = clockText(session.remaining);
+      if (!session.remaining) {
+        pauseClock();
+        notify("计时结束，请检查作答并交卷");
+      } else if (now - lastSave >= 5000) {
+        savePaper();
+        lastSave = now;
+      }
+    }, 500);
+  }
+
+  function renderPaper() {
+    if (session.submitted) return renderReview();
+    items = paperQuestions;
+    current = items[session.index];
+    renderQuestion();
   }
 
   function submitExam() {
-    const qs = activePaper.questionIds.map(findQuestion).filter(Boolean);
-    const unanswered = qs.filter(q => examAnswers[q.id] === undefined || examAnswers[q.id] === "").length;
-    if (unanswered > 0 && !confirm(`还有 ${unanswered} 题未作答，确定交卷并查看全部答案与解析吗？`)) return;
-    stopTimer();
-    examSubmitted = true;
-
-    let objCorrect = 0, objTotal = 0, subTotal = 0;
-    qs.forEach(q => {
-      if (isSubjective(q)) subTotal++;
-      else {
-        objTotal++;
-        if (examAnswers[q.id] === q.answer) objCorrect++;
-        else setMistake(q.id, false);
-      }
-    });
-    state.examHistory[activePaper.id] = { objCorrect, objTotal, subTotal };
-    saveCourseData();
-    renderExam();
-    window.scrollTo({ top: 0, behavior: "smooth" });
-  }
-
-  function renderExam() {
-    if (!activePaper) {
-      const papers = view === "quiz" ? activeCourse.quizPapers : activeCourse.examPapers;
-      const cards = papers.map(p => {
-        const hist = state.examHistory[p.id];
-        return `
-          <div class="card clickable" data-paper="${p.id}">
-            <div class="row-between">
-              <span class="tag tag-type">${escapeHtml(p.badge)}</span>
-              <span class="muted">${hist ? `上次客观题 ${hist.objCorrect}/${hist.objTotal}` : "未作答"}</span>
-            </div>
-            <div class="course-title">${escapeHtml(p.title)}</div>
-            <div class="course-sub">${escapeHtml(p.subtitle)}</div>
-            <div class="course-desc">${escapeHtml(p.desc)}</div>
-            <button class="btn btn-primary" style="width:100%;">开始模考</button>
-          </div>
-        `;
-      }).join("");
-      $app.innerHTML = `
-        <div class="page-header">
-          <h1>${view === "quiz" ? escapeHtml((activeCourse.quizMeta?.title || "第四章专项计时小测（中文版）").replace(/\s*→$/, "")) : "整套全真模考"}</h1>
-          <p>${view === "quiz" ? "每套 15 题限时自测，交卷后自动判分并查看逐题解析。" : "严格对照期末卷面结构：交卷后客观题自动判分，填空与主观大题对照标准答案与踩分点自评。"}</p>
-        </div>
-        <div class="grid-3">${cards}</div>
-      `;
-      document.querySelectorAll("[data-paper]").forEach(el => {
-        el.onclick = () => startPaper(papers.find(p => p.id === el.dataset.paper));
-      });
-      return;
-    }
-
-    const qs = activePaper.questionIds.map(findQuestion).filter(Boolean);
-
-    if (examSubmitted) {
-      let objCorrect = 0, objTotal = 0;
-      qs.forEach(q => {
-        if (!isSubjective(q)) {
-          objTotal++;
-          if (examAnswers[q.id] === q.answer) objCorrect++;
-        }
-      });
-      const shown = examFilterWrong ? qs.filter(q => isSubjective(q) ? examSelfGrade[q.id] === false : examAnswers[q.id] !== q.answer) : qs;
-      const reviewHtml = shown.length ? shown.map(q => {
-        const origIdx = qs.indexOf(q);
-        const isSub = isSubjective(q);
-        const userAns = examAnswers[q.id];
-        const ok = isSub ? examSelfGrade[q.id] : userAns === q.answer;
-        const inner = isSub ? `
-          <div class="muted"><strong>你的作答：</strong>${userAns ? escapeHtml(userAns) : "（未作答）"}</div>
-          <div class="explain-box ${ok === true ? "ok" : ok === false ? "bad" : ""}">
-            <div class="explain-title">参考答案与踩分点</div>
-            <div class="model-answer ${q.type === "ra" || q.type === "sql" ? "mono" : ""}">${formatModelHtml(q.modelAnswer)}</div>
-            <div class="kw-list">${(q.keywords || []).map(k => `<span class="kw-chip">${escapeHtml(k)}</span>`).join("")}</div>
-            <div style="margin-top:8px;"><strong>解析：</strong>${escapeHtml(q.explain)}</div>
-            <div class="self-grade-row">
-              <button class="btn ${ok === true ? "btn-ok" : ""}" data-egrade="${q.id}:1">自评：写对了</button>
-              <button class="btn ${ok === false ? "btn-bad" : ""}" data-egrade="${q.id}:0">自评：写错了（入错题本）</button>
-            </div>
-          </div>
-        ` : `
-          <div class="options">${q.options.map((opt, i) => {
-            let cls = "option";
-            if (i === q.answer) cls += " correct";
-            else if (i === userAns && userAns !== q.answer) cls += " wrong";
-            return `<div class="${cls}" style="cursor:default;"><span class="opt-key">${q.type === "judge" ? (i === 0 ? "√" : "×") : LETTERS[i]}</span><span>${escapeHtml(opt)}</span></div>`;
-          }).join("")}</div>
-          <div class="explain-box ${ok ? "ok" : "bad"}">
-            <div class="explain-title">正确答案：${q.type === "judge" ? q.options[q.answer] : LETTERS[q.answer]}</div>
-            <div>${escapeHtml(q.explain)}</div>
-          </div>
-        `;
-        return `
-          <div class="card q-card" style="margin-bottom:12px;">
-            <div class="q-meta">
-              <strong>第 ${origIdx + 1} 题</strong>
-              <span class="tag tag-type">${TYPE_MAP[q.type].label}${q.section ? " · " + escapeHtml(q.section) : ""}</span>
-              <span class="tag ${DIFF_MAP[q.diff].cls}">${DIFF_MAP[q.diff].label}</span>
-              ${ok === true ? '<span class="tag tag-easy">正确</span>' : ok === false ? '<span class="tag tag-hard">错误</span>' : '<span class="tag tag-medium">待自评</span>'}
-            </div>
-            <div class="q-stem">${renderStem(q.stem)}</div>
-            ${inner}
-          </div>
-        `;
-      }).join("") : `<div class="card muted" style="text-align:center;padding:30px;">当前筛选下没有错题。</div>`;
-
-      $app.innerHTML = `
-        <div class="card" style="margin-bottom:16px;">
-          <div class="row-between" style="flex-wrap:wrap;gap:12px;">
-            <div>
-              <div class="muted">${escapeHtml(activePaper.title)} · 交卷复盘</div>
-              <div class="score-big">${objTotal ? Math.round((objCorrect / objTotal) * 100) : 0}<span style="font-size:16px;color:var(--muted);font-weight:600;">% 客观题正确率</span></div>
-              <div class="muted" style="margin-top:4px;">客观题答对 ${objCorrect}/${objTotal}${qs.length > objTotal ? ` · 主观题共 ${qs.length - objTotal} 题（请在下方对照标准答案自评）` : ""}</div>
-            </div>
-            <div style="display:flex;gap:8px;">
-              <button class="btn" id="backPapers">返回选卷</button>
-              <button class="btn btn-primary" id="retakePaper">重考</button>
-            </div>
-          </div>
-        </div>
-        <div class="toolbar">
-          <div class="seg-scroll">
-            <button class="seg-btn ${!examFilterWrong ? "active" : ""}" id="showAllRev">全部题目 (${qs.length})</button>
-            <button class="seg-btn ${examFilterWrong ? "active" : ""}" id="showWrongRev">只看错题</button>
-          </div>
-        </div>
-        ${reviewHtml}
-      `;
-      document.getElementById("showAllRev").onclick = () => { examFilterWrong = false; renderExam(); };
-      document.getElementById("showWrongRev").onclick = () => { examFilterWrong = true; renderExam(); };
-      document.getElementById("backPapers").onclick = () => { activePaper = null; renderExam(); };
-      document.getElementById("retakePaper").onclick = () => startPaper(activePaper);
-      document.querySelectorAll("[data-egrade]").forEach(b => {
-        b.onclick = () => {
-          const [qid, val] = b.dataset.egrade.split(":");
-          const ok = val === "1";
-          examSelfGrade[qid] = ok;
-          setMistake(qid, ok);
-          renderExam();
-        };
-      });
-      return;
-    }
-
-    const q = qs[examQIdx];
-    const d = DIFF_MAP[q.diff];
-    const answeredNum = qs.filter(item => examAnswers[item.id] !== undefined && examAnswers[item.id] !== "").length;
-    const inputHtml = isSubjective(q)
-      ? `<textarea class="answer-textarea ${q.type === "ra" || q.type === "sql" ? "mono" : ""}" id="eTextInput" placeholder="输入你的答案（交卷后对照参考答案自评）...">${escapeHtml(examAnswers[q.id] || "")}</textarea>`
-      : `<div class="options">${q.options.map((opt, i) => `
-          <button class="option ${examAnswers[q.id] === i ? "selected" : ""}" data-epick="${i}">
-            <span class="opt-key">${q.type === "judge" ? (i === 0 ? "√" : "×") : LETTERS[i]}</span>
-            <span>${escapeHtml(opt)}</span>
-          </button>
-        `).join("")}</div>`;
-
-    const sheetHtml = qs.map((item, idx) => `<button class="sheet-num ${idx === examQIdx ? "current" : ""} ${(examAnswers[item.id] !== undefined && examAnswers[item.id] !== "") ? "answered" : ""}" data-ejump="${idx}">${idx + 1}</button>`).join("");
-
-    $app.innerHTML = `
-      <div class="toolbar">
-        <div><strong>${escapeHtml(activePaper.title)}</strong> <span class="muted">已答 ${answeredNum}/${qs.length}</span></div>
-        <button class="btn" id="exitPaper">退出</button>
-      </div>
-      <div class="quiz-layout">
-        <div class="card q-card">
-          <div class="q-meta">
-            <span class="tag tag-type">${TYPE_MAP[q.type].label}${q.section ? " · " + escapeHtml(q.section) : ""}</span>
-            <span class="tag ${d.cls}">${d.label}</span>
-            <span>第 ${examQIdx + 1} / ${qs.length} 题</span>
-          </div>
-          <div class="q-stem">${renderStem(q.stem)}</div>
-          ${inputHtml}
-          <div class="actions">
-            <div style="display:flex;gap:8px;">
-              <button class="btn" id="ePrev" ${examQIdx === 0 ? "disabled" : ""}>上一题</button>
-              <button class="btn" id="eNext" ${examQIdx === qs.length - 1 ? "disabled" : ""}>下一题</button>
-            </div>
-            <button class="btn btn-primary" id="submitExamBtn">交卷并查看解析</button>
-          </div>
-        </div>
-        <aside class="card">
-          <div class="timer" id="examTimer">${formatTime(examSecondsLeft)}</div>
-          <div class="sheet-grid">${sheetHtml}</div>
-          <button class="btn btn-primary" id="submitExamSide" style="width:100%;">交卷并出分</button>
-        </aside>
-      </div>
-    `;
-    document.querySelectorAll("[data-epick]").forEach(b => { b.onclick = () => { examAnswers[q.id] = Number(b.dataset.epick); renderExam(); }; });
-    const eInput = document.getElementById("eTextInput");
-    if (eInput) eInput.oninput = () => { examAnswers[q.id] = eInput.value; };
-    document.getElementById("ePrev").onclick = () => { if (examQIdx > 0) { examQIdx--; renderExam(); } };
-    document.getElementById("eNext").onclick = () => { if (examQIdx < qs.length - 1) { examQIdx++; renderExam(); } };
-    document.querySelectorAll("[data-ejump]").forEach(b => { b.onclick = () => { examQIdx = Number(b.dataset.ejump); renderExam(); }; });
-    document.getElementById("submitExamBtn").onclick = submitExam;
-    document.getElementById("submitExamSide").onclick = submitExam;
-    document.getElementById("exitPaper").onclick = () => { if (confirm("确定放弃本次模考吗？")) { stopTimer(); activePaper = null; renderExam(); } };
-  }
-
-  // ==================== MISTAKES ====================
-  function renderMistakes() {
-    const qs = state.mistakes.map(findQuestion).filter(Boolean);
-    if (!qs.length) {
-      $app.innerHTML = `
-        <div class="card" style="text-align:center;padding:42px 20px;">
-          <div style="font-size:17px;font-weight:700;">目前没有错题</div>
-          <div class="muted" style="margin-top:6px;">在专题练习或整套模考中做错或自评为错的题目会自动收入这里。</div>
-          <button class="btn btn-primary" id="goTopicFromEmpty" style="margin-top:16px;">去专题练习</button>
-        </div>
-      `;
-      document.getElementById("goTopicFromEmpty").onclick = () => navigate("topic");
-      return;
-    }
-
-    if (mistakeIdx >= qs.length) mistakeIdx = 0;
-    const q = qs[mistakeIdx];
-    const rec = mistakeSession[q.id] || {};
-    const submitted = !!rec.submitted;
-
-    $app.innerHTML = `
-      <div class="toolbar">
-        <strong>错题本（${qs.length} 题）</strong>
-        <button class="btn btn-bad" id="clearMistakes">清空</button>
-      </div>
-      <div class="card q-card">
-        <div class="q-meta">
-          <span class="tag tag-type">${TYPE_MAP[q.type].label}${q.section ? " · " + escapeHtml(q.section) : ""}</span>
-          <span class="tag ${DIFF_MAP[q.diff].cls}">${DIFF_MAP[q.diff].label}</span>
-          <span>第 ${mistakeIdx + 1} / ${qs.length} 题</span>
-        </div>
-        <div class="q-stem">${renderStem(q.stem)}</div>
-        ${renderQuestionBody(q, rec, "m")}
-        <div class="actions">
-          <div style="display:flex;gap:8px;">
-            <button class="btn" id="mPrev" ${mistakeIdx === 0 ? "disabled" : ""}>上一题</button>
-            <button class="btn" id="mNext" ${mistakeIdx === qs.length - 1 ? "disabled" : ""}>下一题</button>
-          </div>
-          ${submitted
-            ? `<button class="btn" id="mRemove">已掌握，移出</button>`
-            : `<button class="btn btn-primary" id="mSubmit" ${!isSubjective(q) && rec.choice === undefined ? "disabled" : ""}>${isSubjective(q) ? "对照标准答案" : "提交核对"}</button>`
-          }
-        </div>
-      </div>
-    `;
-
-    document.querySelectorAll("[data-mpick]").forEach(b => { b.onclick = () => { mistakeSession[q.id] = { choice: Number(b.dataset.mpick), submitted: false }; renderMistakes(); }; });
-    const mInput = document.getElementById("mTextInput");
-    if (mInput) mInput.oninput = () => { mistakeSession[q.id] = { text: mInput.value, submitted: false }; };
-    document.querySelectorAll("[data-mgrade]").forEach(b => {
-      b.onclick = () => {
-        const ok = b.dataset.mgrade === "1";
-        mistakeSession[q.id] = { ...(mistakeSession[q.id] || {}), submitted: true, selfOk: ok };
-        if (ok) { state.mistakes = state.mistakes.filter(id => id !== q.id); delete mistakeSession[q.id]; saveCourseData(); }
-        renderMistakes();
-      };
-    });
-    const mSub = document.getElementById("mSubmit");
-    if (mSub) mSub.onclick = () => { mistakeSession[q.id] = { ...(mistakeSession[q.id] || {}), submitted: true }; renderMistakes(); };
-    const mRem = document.getElementById("mRemove");
-    if (mRem) mRem.onclick = () => { state.mistakes = state.mistakes.filter(id => id !== q.id); delete mistakeSession[q.id]; saveCourseData(); renderMistakes(); };
-    document.getElementById("mPrev").onclick = () => { if (mistakeIdx > 0) { mistakeIdx--; renderMistakes(); } };
-    document.getElementById("mNext").onclick = () => { if (mistakeIdx < qs.length - 1) { mistakeIdx++; renderMistakes(); } };
-    document.getElementById("clearMistakes").onclick = () => {
-      if (!confirm("确定清空所有错题吗？")) return;
-      state.mistakes = []; mistakeSession = {}; saveCourseData(); renderMistakes();
+    if (!session || session.submitted) return;
+    pauseClock();
+    session.submitted = true;
+    const obj = paperQuestions.filter(q => !isSubjective(q));
+    const wrong = obj.filter(q => session.answers[q.id] !== q.answer);
+    wrong.forEach(q => markMistake(q.id, true));
+    data.examHistory[paper.id] = {
+      objCorrect: obj.length - wrong.length, objTotal: obj.length, subTotal: paperQuestions.length - obj.length
     };
+    save();
+    patchRoute({ review: "all", scroll: 0 });
+    render();
+    window.scrollTo({ top: 0 });
   }
 
-  // ==================== INIT ====================
-  document.querySelectorAll(".nav-tab, .bnav-btn").forEach(btn => { btn.onclick = () => navigate(btn.dataset.view); });
-  document.getElementById("goCourses").onclick = () => navigate("courses");
-  $themeBtn.onclick = () => {
+  function renderReview() {
+    const score = data.examHistory[paper.id];
+    const rows = paperQuestions.map((q, index) => {
+      const value = session.answers[q.id];
+      const answer = { submitted: true, text: value, choice: value, selfOk: session.grades[q.id] };
+      return { q, index, answer, ok: grade(q, answer) };
+    });
+    const wrong = rows.filter(row => row.ok === false);
+    const pending = rows.filter(row => row.ok === null);
+    const filter = route.review || "all";
+    const shown = filter === "wrong" ? wrong : filter === "pending" ? pending : rows;
+    const modes = [["all", "全部", rows], ["wrong", "错题", wrong]];
+    if (score.subTotal) modes.push(["pending", "待自评", pending]);
+    $app.innerHTML = `
+      <div class="overview result-hero">
+        <div class="hero-content">
+          <h2>${esc(paper.title)}</h2>
+          <p>客观题答对 ${score.objCorrect} / ${score.objTotal} 题</p>
+          ${score.subTotal ? `<p>主观题已自评 ${score.subTotal - pending.length} / ${score.subTotal} 题</p>` : ""}
+        </div>
+        ${ring(percent(score.objCorrect, score.objTotal), "客观正确率")}
+      </div>
+      <div class="review-actions">
+        <button class="btn secondary" id="backPapers">${icon("back")}返回选卷</button>
+        <button class="btn primary" id="retakePaper">${icon("refresh")}重新作答</button>
+      </div>
+      <div class="segments review-filter">${modes.map(([key, name, list]) =>
+        `<button data-review="${key}" aria-pressed="${filter === key}">${name} ${list.length}</button>`
+      ).join("")}</div>
+      ${shown.map(({ q, index, answer }) => `
+        <article class="q-card surface" id="review-${q.id}">
+          ${meta(q, index, rows.length)}
+          <div class="q-stem">${renderSolution(q.stem)}</div>
+          ${isSubjective(q) ? `<div class="your-answer"><strong>我的答案</strong>${esc(answer.text || "未作答")}</div>` : options(q, answer.choice, true)}
+          ${solution(q, answer, true)}
+        </article>`).join("") || `<p class="empty surface">${filter === "pending" ? "主观题已全部自评" : "目前没有错题"}</p>`}`;
+  }
+
+  // ---------- Sheets and confirmations ----------
+  let transfer;
+  function backupBody() {
+    return `<div class="panel-body backup-body">
+      <p>更换设备或重装前，请把备份保存到应用外。备份包含各科答案、错题和试卷进度。</p>
+      <div class="backup-actions">
+        <button class="btn secondary" id="copyBackup">复制备份</button>
+        ${cap?.isNativePlatform?.() ? "" : '<button class="btn secondary" id="downloadBackup">下载文件</button>'}
+      </div>
+      <p id="copyResult" role="status"></p>
+      <textarea class="answer-textarea" aria-label="手动复制备份" id="exportText" rows="2" readonly hidden></textarea>
+      <h3>恢复记录</h3>
+      <p>粘贴备份或选择本地文件。只补充缺少的记录，保留本机已有作答。</p>
+      <textarea class="answer-textarea" aria-label="粘贴备份" id="importText" rows="3" placeholder="在这里粘贴备份内容"></textarea>
+      <input type="file" id="importFile" accept=".json,application/json" aria-label="选择备份文件" />
+      <p id="importResult" role="status"></p>
+    </div><div class="panel-actions"><button class="btn primary" id="previewBackup">预览恢复内容</button></div>`;
+  }
+
+  async function exportRecords(copy) {
+    const text = QuizBackup.create(COURSES, record);
+    const result = $("copyResult");
+    if (!copy) {
+      const link = document.createElement("a");
+      link.href = URL.createObjectURL(new Blob([text], { type: "application/json" }));
+      link.download = "刷题宝备份-" + new Date().toISOString().slice(0, 10) + ".json";
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(text);
+      result.textContent = "已复制，请粘贴到自己的笔记或文件中保存。";
+    } catch {
+      const box = $("exportText");
+      if (!box) return;
+      result.textContent = "请长按下方内容，全选并复制。";
+      box.hidden = false;
+      box.value = text;
+      box.select();
+    }
+  }
+
+  async function previewBackup() {
+    const message = $("importResult");
+    try {
+      const file = $("importFile").files?.[0];
+      if (file?.size > 10 * 1024 * 1024) throw new Error("size");
+      const text = file ? await file.text() : $("importText").value;
+      if (!$panel.open || $("importResult") !== message) return;
+      transfer = QuizBackup.parse(text, COURSES, record);
+      if (!transfer.output.size) {
+        message.textContent = "没有可补充的记录，本机数据未改动。";
+        return;
+      }
+      openPanel("restore");
+    } catch {
+      message.textContent = "无法识别，请使用刷题宝导出的完整备份。";
+    }
+  }
+
+  function restoreRecords() {
+    for (const [id, value] of transfer.output) {
+      if (!write(DATA_PREFIX + id, JSON.stringify(value))) return;
+      records.set(id, value);
+    }
+    renderCourses();
+    notify("已恢复备份，保留了本机已有记录");
+  }
+
+  let draft;
+  function filterBody() {
+    const { topic = "all", type = "all", diff = "all" } = route;
+    draft = { topic, type, diff };
+    const types = [...new Set(course.questions.map(q => q.type))];
+    const chips = (key, values) => values.map(([id, label]) =>
+      `<button class="chip" data-filter="${key}" data-value="${id}" aria-pressed="${draft[key] === id}">${label}</button>`
+    ).join("");
+    return `<div class="panel-body">
+      <label for="chapterSelect">章节</label>
+      <div class="select-wrap">
+        <select id="chapterSelect">
+          <option value="all">全部章节</option>
+          ${course.topics.map(t => `<option value="${t.id}" ${topic === t.id ? "selected" : ""}>${esc(t.id)} · ${esc(t.title)}</option>`).join("")}
+        </select>${icon("down")}
+      </div>
+      <h3>题型</h3>
+      <div class="chips">${chips("type", [["all", "全部"], ...types.map(t => [t, typeLabel(course, t)])])}</div>
+      <h3>难度</h3>
+      <div class="chips">${chips("diff", [["all", "全部"], ...Object.entries(DIFF)])}</div>
+    </div>
+    <div class="panel-actions">
+      <button class="btn secondary" id="resetFilters">重置筛选</button>
+      <button class="btn primary" id="applyFilters"></button>
+    </div>`;
+  }
+
+  function updateFilters() {
+    $("chapterSelect").value = draft.topic;
+    $panel.querySelectorAll("[data-filter]").forEach(b => {
+      b.setAttribute("aria-pressed", String(draft[b.dataset.filter] === b.dataset.value));
+    });
+    const count = filterQuestions(course, draft).length;
+    $("applyFilters").disabled = count === 0;
+    $("applyFilters").textContent = count ? `开始练习（${count} 题）` : "暂无匹配题目";
+  }
+
+  function applyFilters() {
+    if (route.page === "home") return openPractice(draft);
+    if (filterKey(route) === filterKey(draft)) return;
+    go({ ...route, ...draft, index: undefined, scroll: 0 }, true);
+  }
+
+  function sheetBody() {
+    const exam = !!session;
+    const labels = exam ? { answered: "已答", blank: "未答" }
+      : { ok: "正确", bad: "错误", answered: "待自评", blank: "未答" };
+    return `<div class="legend">${Object.entries(labels).map(([k, label]) =>
+      `<span class="${k}">${label}</span>`).join("")}</div>
+      <div class="panel-body"><div class="sheet-grid">${items.map((q, index) => {
+        const rec = exam ? null : practiceRecord()[q.id];
+        const ok = grade(q, rec);
+        const status = exam ? (answered(session.answers[q.id]) ? "answered" : "blank")
+          : ok === true ? "ok" : ok === false ? "bad" : rec?.submitted ? "answered" : "blank";
+        return `<button class="sheet-num ${status}" data-jump="${index}"
+          aria-label="第 ${index + 1} 题，${labels[status]}" ${q === current ? 'aria-current="step"' : ""}>${index + 1}</button>`;
+      }).join("")}</div></div>
+      <div class="panel-actions">
+        ${route.page === "topic" ? `<button class="text-btn danger" id="resetTopic">${icon("refresh")}重置本组记录</button>` : ""}
+        ${exam ? `<button class="text-btn danger" id="restartPaper">${icon("refresh")}重新作答</button>
+          <button class="btn primary" id="submitExamSide">交卷</button>` : '<button class="btn secondary" data-close>继续练习</button>'}
+      </div>`;
+  }
+
+  function confirmBody(description, label, danger = false) {
+    return `<p class="panel-body">${esc(description)}</p>
+      <div class="panel-actions">
+        <button class="btn secondary" data-close>取消</button>
+        <button class="btn ${danger ? "destructive" : "primary"}" id="confirmAction">${label}</button>
+      </div>`;
+  }
+
+  function panelContent(key) {
+    if (key === "backup" || (key === "restore" && !transfer)) return ["备份与恢复", backupBody()];
+    if (key === "restore") return ["确认恢复记录？",
+      confirmBody(`将补充 ${transfer.output.size} 门科目的进度，包括 ${transfer.answers} 条作答、${transfer.mistakes} 道错题和 ${transfer.papers} 套试卷。本机已有作答不会被覆盖。`, "确认恢复")];
+    if (key === "filter") return ["自选练习", filterBody()];
+    if (key === "sheet") return [`答题卡 · ${countDone()} / ${items.length}`, sheetBody()];
+    if (key === "submit") {
+      const left = items.length - countDone();
+      return [left ? `还有 ${left} 题未作答` : "确认交卷？",
+        confirmBody("交卷后将显示答案与解析，本次作答将无法修改。", "确认交卷")];
+    }
+    if (key === "reset") return ["重置本组练习？",
+      confirmBody(`将清除当前筛选范围内 ${items.length} 道题的答案和草稿。错题本和模考记录会保留。`, "重置记录", true)];
+    if (key === "retake") return ["重新作答？",
+      confirmBody("本卷将重新计时，原有答案和自评会被清除。已加入错题本的题目会保留。", "重新作答", true)];
+    if (key === "clear") return ["清空本科错题？",
+      confirmBody(`将移除${course.title}的 ${data.mistakes.length} 道错题和重练草稿，其他科目不受影响。`, "清空错题", true)];
+  }
+
+  // Forward navigation can revisit a sheet after a paper was submitted, or a
+  // confirmation whose temporary state no longer exists. Never replay it.
+  function restorePanel(key) {
+    if (key === "backup" || key === "restore") return openPanel("backup", false);
+    if ((key === "sheet" || key === "reset") && items?.length && !session?.submitted) return openPanel("sheet", false);
+    if (key === "filter") return openPanel(key, false);
+    goBack();
+  }
+
+  function openPanel(key, push = true) {
+    if (pendingBack) return;
+    if (!$panel.open) {
+      panelTrigger = document.activeElement;
+      if (push) rememberScroll();
+    }
+    if (push) setEntry(route, $panel.open, key);
+    const [title, body] = panelContent(key);
+    $panel.dataset.kind = key;
+    $panel.innerHTML = `
+      <div class="panel-head"><h2 id="panelTitle">${title}</h2>
+        ${key === "sheet" ? `<button class="icon-btn" id="sheetTheme" aria-label="${$theme.title}">${$theme.innerHTML}</button>` : ""}
+        <button class="icon-btn" data-close aria-label="关闭">${icon("close")}</button>
+      </div>${body}`;
+    if (!$panel.open) $panel.showModal();
+    if (key === "filter") updateFilters();
+    if (key === "sheet") $panel.querySelector('[aria-current="step"]')?.scrollIntoView({ block: "nearest" });
+  }
+
+  function closePanel(callback) {
+    if (pendingBack) return;
+    afterPanel = callback;
+    goBack();
+  }
+
+  function hidePanel(run = true) {
+    const action = afterPanel;
+    afterPanel = null;
+    $panel.close();
+    $panel.innerHTML = "";
+    panelTrigger?.focus?.({ preventScroll: true });
+    if (run) action?.();
+    transfer = null;
+  }
+
+  function confirmPanel() {
+    switch ($panel.dataset.kind) {
+      case "restore": return closePanel(restoreRecords);
+      case "submit": return closePanel(submitExam);
+      case "reset": return closePanel(resetGroup);
+      case "clear": return closePanel(() => {
+        data.mistakes = [];
+        data.retry = {};
+        data.retryPosition = null;
+        save();
+        render();
+      });
+      case "retake": return closePanel(() => {
+        pauseClock();
+        setupPaper(true);
+        patchRoute({ review: "all", scroll: 0 });
+        render();
+        window.scrollTo({ top: 0 });
+      });
+    }
+  }
+
+  // ---------- Events ----------
+  $panel.addEventListener("cancel", e => {
+    e.preventDefault();
+    closePanel();
+  });
+  $panel.addEventListener("click", e => {
+    if (e.target === $panel) {
+      const rect = $panel.getBoundingClientRect();
+      if (e.clientY < rect.top || e.clientY > rect.bottom || e.clientX < rect.left || e.clientX > rect.right) closePanel();
+      return;
+    }
+    const btn = e.target.closest("button");
+    if (!btn || btn.disabled) return;
+    const attrs = btn.dataset;
+    if ("close" in attrs) return closePanel();
+    if ("jump" in attrs) return closePanel(() => goToQuestion(Number(attrs.jump)));
+    if (attrs.filter) {
+      draft[attrs.filter] = attrs.value;
+      return updateFilters();
+    }
+    switch (btn.id) {
+      case "copyBackup": return exportRecords(true);
+      case "downloadBackup": return exportRecords(false);
+      case "previewBackup": return previewBackup();
+      case "sheetTheme":
+        $theme.onclick();
+        btn.innerHTML = $theme.innerHTML;
+        btn.setAttribute("aria-label", $theme.title);
+        return;
+      case "restartPaper": return openPanel("retake");
+      case "resetFilters": draft = { ...ALL }; return updateFilters();
+      case "applyFilters": return closePanel(applyFilters);
+      case "resetTopic": return openPanel("reset");
+      case "submitExamSide": return openPanel("submit");
+      case "confirmAction": return confirmPanel();
+    }
+  });
+  $panel.addEventListener("change", e => {
+    if (e.target.id === "importFile" && e.target.files[0]) $("importText").value = "";
+    if (e.target.id === "chapterSelect") {
+      draft.topic = e.target.value;
+      updateFilters();
+    }
+  });
+  $panel.addEventListener("input", e => {
+    if (e.target.id === "importText") $("importFile").value = "";
+  });
+
+  $nav.addEventListener("click", e => {
+    const target = e.target.closest("button")?.dataset.view;
+    if (!target || pendingBack) return;
+    if (target === route.page) return window.scrollTo({ top: 0 });
+    if (target === "home") return goBack();
+    go({ course: course.id, page: target }, route.page !== "home");
+  });
+
+  $app.addEventListener("input", e => {
+    if (e.target.id === "answerText" && !e.target.readOnly) editAnswer(e.target.value);
+  });
+
+  $app.addEventListener("click", e => {
+    const btn = e.target.closest("button");
+    if (!btn || btn.disabled || pendingBack) return;
+    const a = btn.dataset;
+    if (a.enterCourse) return go(homeOf(a.enterCourse));
+    if (a.resume) return resumeFromLibrary(a.resume);
+    if (a.group) {
+      patchRoute({ group: a.group });
+      renderHome();
+      $app.querySelector(`[data-group="${a.group}"]`).focus({ preventScroll: true });
+      return;
+    }
+    if (a.openTopic) return openPractice({ topic: a.openTopic });
+    if (a.practice) return openPractice({ type: a.practice });
+    if (a.paper) return go({ course: course.id, page: "paper", list: route.page, paper: a.paper });
+    if (a.review) {
+      patchRoute({ review: a.review });
+      renderReview();
+      $app.querySelector(`[data-review="${a.review}"]`).focus({ preventScroll: true });
+      return;
+    }
+    if ("retry" in a) return go({ course: course.id, page: "retry", index: Number(a.retry) });
+    if ("pick" in a) {
+      editAnswer(Number(a.pick));
+      $app.querySelectorAll("[data-pick]").forEach(b => {
+        b.classList.toggle("selected", b === btn);
+        b.setAttribute("aria-pressed", String(b === btn));
+      });
+      return;
+    }
+    if ("grade" in a) return selfGrade(a.qid, a.grade === "1");
+
+    const index = session?.index ?? route.index;
+    switch (btn.id) {
+      case "backup": return openPanel("backup");
+      case "startTopicMode": return openPractice(data.last || ALL);
+      case "openFilters": return openPanel("filter");
+      case "allFilters": draft = { ...ALL }; return applyFilters();
+      case "practiceFromEmpty": return openPractice(ALL, true);
+      case "startRetry": return go({ course: course.id, page: "retry" });
+      case "clearMistakes": return openPanel("clear");
+      case "removeMistake": return removeMistake();
+      case "submitQ": return submitQuestion();
+      case "redoQ":
+        delete practiceRecord()[current.id];
+        save();
+        return goToQuestion(index);
+      case "prevQ": return goToQuestion(index - 1);
+      case "nextQ":
+        if (index < items.length - 1) return goToQuestion(index + 1);
+        return session ? openPanel("submit") : goBack();
+      case "sheetBottom": return openPanel("sheet");
+      case "submitExamBtn": return openPanel("submit");
+      case "retakePaper": return openPanel("retake");
+      case "finishRetry":
+      case "backPapers": return goBack();
+    }
+  });
+
+  $("backBtn").onclick = goBack;
+  $("openSheet").onclick = () => openPanel("sheet");
+  $theme.onclick = () => {
     theme = theme === "dark" ? "light" : "dark";
-    try { localStorage.setItem(THEME_KEY, theme); } catch (_) {}
+    write(THEME_KEY, theme);
     applyTheme();
   };
 
+  if (history) history.scrollRestoration = "manual";
+  window.addEventListener?.("popstate", onHistory);
+  window.addEventListener?.("pagehide", pauseClock);
+  window.addEventListener?.("pageshow", resumeClock);
+  document.addEventListener?.("visibilitychange", () => document.hidden ? pauseClock() : resumeClock());
+  nativeApp?.addListener("backButton", goBack);
   applyTheme();
-  if (location.hash === "#fa-module-4") openCourse("fa", "quiz");
-  else if (location.hash === "#fa-worked") openCourse("fa", "topic", "worked");
-  else if (location.hash === "#fa-followup") openCourse("fa", "topic", "followup");
-  else if (location.hash === "#bdg") openCourse("bdg", "home");
-  else if (location.hash === "#bdg-cases") openCourse("bdg", "topic", "case");
-  else if (location.hash === "#bdg-quiz") openCourse("bdg", "quiz");
-  else render();
+  if (history?.state?.quiz) {
+    show(history.state.route);
+    if (history.state.panel) restorePanel(history.state.panel);
+  } else {
+    startAt(parseRoute(location.hash));
+  }
 })();

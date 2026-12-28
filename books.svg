@@ -1,0 +1,73 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 212 170" fill="none">
+  <defs>
+    <linearGradient id="book" x1="0" y1="0" x2="1" y2=".6">
+      <stop stop-color="#84bbff"/><stop offset=".6" stop-color="#4d91ff"/><stop offset="1" stop-color="#2f6ef2"/>
+    </linearGradient>
+    <linearGradient id="spine" x1="0" y1="0" x2=".1" y2="1">
+      <stop stop-color="#3267e2"/><stop offset="1" stop-color="#1544bf"/>
+    </linearGradient>
+    <linearGradient id="edge" x1="0" y1="0" x2="0" y2="1">
+      <stop stop-color="#d4e5ff"/><stop offset=".46" stop-color="#fff"/><stop offset="1" stop-color="#e0ebff"/>
+    </linearGradient>
+    <linearGradient id="paper" x2=".7" y2=".85">
+      <stop stop-color="#fff"/><stop offset="1" stop-color="#e1efff"/>
+    </linearGradient>
+    <linearGradient id="pencil" x1="0" y1="0" x2="1" y2="0">
+      <stop stop-color="#ffb135"/><stop offset=".36" stop-color="#ffdb74"/><stop offset=".7" stop-color="#ffca52"/><stop offset="1" stop-color="#ffa432"/>
+    </linearGradient>
+    <filter id="blur" x="-50%" y="-100%" width="200%" height="300%"><feGaussianBlur stdDeviation="5"/></filter>
+    <filter id="soft" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="2.2"/></filter>
+  </defs>
+  <ellipse cx="107" cy="141" rx="72" ry="12" fill="#3068cf" opacity=".19" filter="url(#blur)"/>
+  <g stroke-linejoin="round">
+    <!-- Lower book -->
+    <path d="M31 111 90 86l84 13 4 12q1 3-3 5l-66 30q-5 2-11 0l-68-23q-9-3-7-11Z" fill="url(#spine)"/>
+    <path d="m108 128 66-29q-5 7 0 13l-66 30q-10-2 0-14Z" fill="url(#edge)"/>
+    <path d="m115 134 53-23" stroke="#b6cdfd" stroke-width="1.2"/>
+    <path d="m99 128-71-24q-8 2-5 13 1 4 8 6l69 23q-5-9-1-18" fill="url(#spine)"/>
+    <path d="m29 104 68-30q5-2 11 0l68 21q7 2 0 6l-69 30q-4 2-10 0l-69-23q-5-2 1-4Z" fill="#487dfa"/>
+    <path d="m37 115 13 4" stroke="#86b2ff" stroke-linecap="round" stroke-width="3"/>
+    <!-- Middle book -->
+    <path d="m48 89 58-23 67 17q7 1 5 8l-2 6-64 29-72-25q-4-10 8-12Z" fill="#669aff"/>
+    <path d="m44 86 66 23 2 13-63-21q-8-3-5-15Z" fill="url(#edge)"/>
+    <path d="m55 97 49 17" stroke="#ccdcff" stroke-width="1.1"/>
+    <path d="m111 109 65-28q10 7 0 16l-64 29q5-10-1-17Z" fill="#90c3ff"/>
+    <path d="m43 82 62-27 71 23q6 2 0 5l-65 29-70-24q-6-3 2-6Z" fill="#b8d9ff"/>
+    <path d="M61 95 74 99l-1 17-6-6-6 2Z" fill="#ffbc49"/>
+    <!-- Top notebook -->
+    <path d="m35 67 64-29 69 17 1 20q1 3-6 6l-63 28-66-22q-12-5-5-17Z" fill="#1956d6"/>
+    <path d="m102 89 63-28q-6 7 0 15l-63 28q-7-5 0-15Z" fill="url(#edge)"/>
+    <path d="m110 94 45-20m-32 18 31-14" stroke="#c0d6ff" stroke-linecap="round"/>
+    <path d="m100 89-67-24q-10 4-6 16 1 5 8 7l65 21q-5-9 0-20Z" fill="url(#spine)"/>
+    <path d="m33 65 62-28q4-2 9 0l62 20q7 2 1 6l-63 28q-4 2-9 0L32 70q-7-2 1-5Z" fill="url(#book)"/>
+    <path d="m38 66 62 21" stroke="#afceff" stroke-width="1.3" stroke-linecap="round"/>
+    <path d="m42 77 18 6" stroke="#88b9ff" stroke-linecap="round" stroke-width="3"/>
+    <path d="m133 77 13-6v22l-6-2-7 7Z" fill="#ffbe42"/>
+  </g>
+  <!-- Study card -->
+  <g transform="rotate(12 100 58)">
+    <rect x="72" y="21" width="66" height="65" rx="7" fill="#1950bd" opacity=".3" filter="url(#soft)"/>
+    <rect x="71" y="12" width="66" height="70" rx="7" fill="url(#paper)" stroke="white" stroke-width="1.5"/>
+    <rect x="79" y="21" width="26" height="5" rx="2.5" fill="#77aaff"/>
+    <g stroke="#bdd6ff" stroke-linecap="round" stroke-width="3.3">
+      <path d="M80 35h34m-34 9h23M80 53h25M80 62h17M80 71h13"/>
+    </g>
+    <circle cx="119" cy="60" r="16" fill="#2260de" opacity=".15" filter="url(#soft)"/>
+    <circle cx="119" cy="57" r="16" fill="url(#book)" stroke="#fff" stroke-width="2"/>
+    <path d="m112 57 5 5 9-10" stroke="#fff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+  <g transform="translate(169 18) rotate(32)">
+    <path d="M-6 10 6 10V76L0 91l-6-15Z" fill="#154cc9" opacity=".28" transform="translate(3 4)" filter="url(#soft)"/>
+    <path d="M-6 4V73l6 16 6-16V4Z" fill="url(#pencil)"/>
+    <path d="M-6 8V4q0-7 6-7t6 7v4Z" fill="#4f82f5"/>
+    <path d="M-6 7H6v6H-6Z" fill="#fff"/>
+    <path d="M-6 73 0 89l6-16-6 1Z" fill="#ffe7bd"/>
+    <path d="M-2.4 83 0 89l2.4-6Z" fill="#274a9a"/>
+  </g>
+  <g fill="#6ea6ff">
+    <path d="M39 23q0 10-10 10 10 0 10 10 0-10 10-10-10 0-10-10Z"/>
+    <path d="M185 64q0 8-8 8 8 0 8 8 0-8 8-8-8 0-8-8Z"/>
+    <circle cx="19" cy="56" r="2.5"/><circle cx="184" cy="121" r="2"/>
+  </g>
+  <path d="M15 88q0 7-7 7 7 0 7 7 0-7 7-7-7 0-7-7Z" fill="#ffbe42"/>
+</svg>
