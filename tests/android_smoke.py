@@ -47,8 +47,11 @@ def find(label, timeout=35):
     raise AssertionError(f"Missing {label}. Visible controls: {seen[:35]}")
 
 
-def tap(label):
-    adb("shell", "input", "tap", *find(label))
+def tap(label, *, screenshot=None, timeout=35):
+    center = find(label, timeout)
+    if screenshot:
+        capture(screenshot)
+    adb("shell", "input", "tap", *center)
 
 
 def back():
@@ -58,26 +61,26 @@ def back():
 def main():
     if adb("shell", "getprop", "ro.kernel.qemu").strip() != b"1":
         raise RuntimeError("This test requires a disposable emulator")
+    # Use a 360 dp phone layout and leave headroom for software rendering.
+    adb("shell", "wm", "size", "720x1560")
+    adb("shell", "wm", "density", "320")
     print(adb("install", "-r", os.environ["APK"]).decode(), flush=True)
     print(adb("shell", "am", "start", "-W", "-n", "com.xidian.examquiz/.MainActivity").decode(), flush=True)
-    find("财务会计", 75)
-    capture("01-courses")
-    tap("财务会计")
-    find("按章节")
-    capture("02-subject")
-    tap("开始练习")
-    find("答题卡")
-    capture("03-practice")
-    tap("下一题")
+    tap("财务会计", screenshot="01-courses", timeout=75)
+    tap("开始练习", screenshot="02-subject")
+    tap("下一题", screenshot="03-practice")
     find("上一题")
     back()
     find("继续练习")
     tap("整套模考")
     tap("开始模考")
-    find("答题卡")
+    tap("下一题")
+    find("上一题")
+    back()
+    tap("继续作答", screenshot="04-paused")
+    find("上一题")  # Enabled only when the saved question index is restored.
     back()
     find("继续作答")
-    capture("04-paused")
     back()
     find("按章节")
     back()

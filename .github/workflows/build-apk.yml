@@ -73,12 +73,15 @@ jobs:
         if: env.TEST_APK == 'true'
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
+          # 37.3.10 dropped the device mid-test on headless Linux. Keep the
+          # emulator and rendering backend fixed for reproducible captures.
+          emulator-build: 13610412 # 35.6.11
           api-level: 34
           arch: x86_64
           target: google_apis
           profile: pixel_2
-          ram-size: 2048M
-          emulator-options: -no-window -noaudio -no-boot-anim -no-snapshot -gpu swiftshader -feature -Vulkan -camera-back none -camera-front none
+          ram-size: 3072M
+          emulator-options: -no-window -noaudio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -feature -Vulkan -camera-back none -camera-front none
           disable-animations: true
           script: python3 tests/android_smoke.py
       - name: Save emulator screenshots
