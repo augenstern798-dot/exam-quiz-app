@@ -135,6 +135,12 @@
     }).join("");
   }
 
+  function renderStem(stem) {
+    const str = String(stem || "");
+    if (!/(^|\n)\|/.test(str)) return escapeHtml(str);
+    return renderSolution(str);
+  }
+
   function renderExplanation(q) {
     if (!q.section) return `<div style="margin-top:10px;"><strong>解析：</strong>${escapeHtml(q.explain)}</div>`;
     return `<div class="worked-solution">
@@ -156,7 +162,7 @@
       $mobileBadge.style.display = cnt ? "inline-block" : "none";
     } else {
       $headerTitle.textContent = "期末刷题宝";
-      $headerSub.textContent = "个人专属 · 6 大题型 · 离线可用";
+      $headerSub.textContent = "个人专属 · 多科全题型 · 离线可用";
       $badge.style.display = "none";
       $mobileBadge.style.display = "none";
     }
@@ -267,7 +273,7 @@
     $app.innerHTML = `
       <div class="page-header">
         <h1>选择复习科目</h1>
-        <p>本地个人专属题库，完整覆盖期末 6 大题型，手机与电脑自适应阅读。</p>
+        <p>本地个人专属题库，完整覆盖各科期末真实题型，手机与电脑自适应阅读。</p>
       </div>
       <div class="grid-2">${cards}</div>
       <div class="add-course-box">
@@ -339,11 +345,18 @@
           <button class="btn" data-practice="worked">例题精讲 · 42 题</button>
           <button class="btn" data-practice="followup">变式追问 · 70 题</button>
         </div>` : ""}
+      ${activeCourse.id === "bdg" ? `
+        <div class="practice-links">
+          <button class="btn btn-primary" data-practice="case">🏆 20分脏表案例 · 8 套</button>
+          <button class="btn" data-practice="fill">✏️ 30分高频填空 · 45 空</button>
+          <button class="btn" data-practice="short">✍️ 30分必背简答 · 15 题</button>
+          <button class="btn" data-practice="single">📝 20分单选专练 · 50 题</button>
+        </div>` : ""}
       ${activeCourse.quizPapers ? `
         <button class="card clickable quiz-entry" id="startQuizMode">
-          <span class="tag tag-type">第 4 章 · 长期负债</span>
-          <strong>第四章专项计时小测（中文版） →</strong>
-          <span class="muted">5 套独立卷 · 每套 5 道选择 + 10 道判断 · 已完成 ${activeCourse.quizPapers.filter(p => state.examHistory[p.id]).length}/5</span>
+          <span class="tag tag-type">${escapeHtml(activeCourse.quizMeta?.tag || "第 4 章 · 长期负债")}</span>
+          <strong>${escapeHtml(activeCourse.quizMeta?.title || "第四章专项计时小测（中文版） →")}</strong>
+          <span class="muted">${escapeHtml(activeCourse.quizMeta?.subtitle || "5 套独立卷 · 每套 5 道选择 + 10 道判断")} · 已完成 ${activeCourse.quizPapers.filter(p => state.examHistory[p.id]).length}/${activeCourse.quizPapers.length}</span>
         </button>` : ""}
       <div class="section-title">按章节专题进入</div>
       <div class="grid-3">${topicCards}</div>
@@ -404,8 +417,9 @@
     const isMono = q.type === "ra" || q.type === "sql";
     const textVal = rec.text || "";
     const placeholder = q.section ? "先写出你的思路或计算过程，再提交核对。"
-      : q.type === "fill" ? "在此填写空格答案..."
+      : q.type === "fill" ? "在此填写空格答案（支持中文或拼写准确的英文术语）..."
       : q.type === "big" ? "在此写出完整计算过程与借贷会计分录（提交后对照标准答案与踩分点自评）..."
+      : q.type === "case" ? "请按【① 逐项识别质量问题及对应维度 → ② 逐类阐述治理基本思路 → ③ 根因分析与源头防控】作答..."
       : q.type === "ra" ? "在此输入你的关系代数表达式（如 π_{Sno}(σ_{Cno='2'}(SC))）..."
       : q.type === "sql" ? "在此编写 SQL 语句..."
       : q.type === "design" ? "在此写出关系模式、主码（加下划线说明）及外码..."
@@ -490,7 +504,7 @@
               <span class="tag ${DIFF_MAP[q.diff].cls}">${DIFF_MAP[q.diff].label}</span>
               <span>第 ${currentQIdx + 1} / ${list.length} 题</span>
             </div>
-            <div class="q-stem">${escapeHtml(q.stem)}</div>
+            <div class="q-stem">${renderStem(q.stem)}</div>
             ${renderQuestionBody(q, rec, "t")}
             <div class="actions">
               <div style="display:flex;gap:8px;">
@@ -639,7 +653,7 @@
       }).join("");
       $app.innerHTML = `
         <div class="page-header">
-          <h1>${view === "quiz" ? "第四章专项计时小测（中文版）" : "整套全真模考"}</h1>
+          <h1>${view === "quiz" ? escapeHtml((activeCourse.quizMeta?.title || "第四章专项计时小测（中文版）").replace(/\s*→$/, "")) : "整套全真模考"}</h1>
           <p>${view === "quiz" ? "每套 15 题限时自测，交卷后自动判分并查看逐题解析。" : "严格对照期末卷面结构：交卷后客观题自动判分，填空与主观大题对照标准答案与踩分点自评。"}</p>
         </div>
         <div class="grid-3">${cards}</div>
@@ -698,7 +712,7 @@
               <span class="tag ${DIFF_MAP[q.diff].cls}">${DIFF_MAP[q.diff].label}</span>
               ${ok === true ? '<span class="tag tag-easy">正确</span>' : ok === false ? '<span class="tag tag-hard">错误</span>' : '<span class="tag tag-medium">待自评</span>'}
             </div>
-            <div class="q-stem">${escapeHtml(q.stem)}</div>
+            <div class="q-stem">${renderStem(q.stem)}</div>
             ${inner}
           </div>
         `;
@@ -768,7 +782,7 @@
             <span class="tag ${d.cls}">${d.label}</span>
             <span>第 ${examQIdx + 1} / ${qs.length} 题</span>
           </div>
-          <div class="q-stem">${escapeHtml(q.stem)}</div>
+          <div class="q-stem">${renderStem(q.stem)}</div>
           ${inputHtml}
           <div class="actions">
             <div style="display:flex;gap:8px;">
@@ -827,7 +841,7 @@
           <span class="tag ${DIFF_MAP[q.diff].cls}">${DIFF_MAP[q.diff].label}</span>
           <span>第 ${mistakeIdx + 1} / ${qs.length} 题</span>
         </div>
-        <div class="q-stem">${escapeHtml(q.stem)}</div>
+        <div class="q-stem">${renderStem(q.stem)}</div>
         ${renderQuestionBody(q, rec, "m")}
         <div class="actions">
           <div style="display:flex;gap:8px;">
@@ -878,5 +892,8 @@
   if (location.hash === "#fa-module-4") openCourse("fa", "quiz");
   else if (location.hash === "#fa-worked") openCourse("fa", "topic", "worked");
   else if (location.hash === "#fa-followup") openCourse("fa", "topic", "followup");
+  else if (location.hash === "#bdg") openCourse("bdg", "home");
+  else if (location.hash === "#bdg-cases") openCourse("bdg", "topic", "case");
+  else if (location.hash === "#bdg-quiz") openCourse("bdg", "quiz");
   else render();
 })();

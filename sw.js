@@ -1,5 +1,5 @@
-// 期末全科刷题宝 Service Worker（v9：全中文财会期末考纲与 65 分大题专练）
-const CACHE_NAME = "exam-quiz-pwa-v9";
+// 期末全科刷题宝 Service Worker（v10：新增大数据治理全套期末题库与 20 分脏数据表案例）
+const CACHE_NAME = "exam-quiz-pwa-v10";
 const ASSETS = [
   "./",
   "./index.html",
@@ -8,6 +8,7 @@ const ASSETS = [
   "./questions_extra.js",
   "./accounting_practice.js",
   "./accounting.js",
+  "./bdg.js",
   "./courses.js",
   "./app.js",
   "./manifest.json",

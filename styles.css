@@ -727,4 +727,9 @@ body {
 .solution-table th { background: var(--accent-soft); color: var(--accent); }
 .solution-table td { border-top: 1px solid var(--border); }
 .solution-table tbody tr:nth-child(even) { background: var(--surface-2); }
+.q-stem p { margin: 8px 0; white-space: pre-line; }
+.q-stem p:first-child { margin-top: 0; }
+.q-stem p:last-child { margin-bottom: 0; }
+.q-stem .solution-table { font-weight: 400; font-size: 13.5px; line-height: 1.5; }
+.q-stem .solution-table th, .q-stem .solution-table td { min-width: auto; white-space: nowrap; padding: 7px 10px; }
 .quiz-layout > aside .sheet-grid { max-height: 52vh; overflow-y: auto; }
