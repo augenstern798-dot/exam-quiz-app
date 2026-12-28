@@ -4,11 +4,12 @@ import re
 import subprocess
 import time
 import xml.etree.ElementTree as ET
+from contextlib import suppress
 from pathlib import Path
 
 
 def adb(*args):
-    return subprocess.check_output(["adb", *map(str, args)], timeout=40)
+    return subprocess.check_output(["adb", "-e", *map(str, args)], timeout=45)
 
 
 def capture(name):
@@ -21,11 +22,15 @@ def find(label, timeout=35):
     until = time.monotonic() + timeout
     seen = []
     while time.monotonic() < until:
-        raw = adb("exec-out", "uiautomator", "dump", "/dev/tty").decode("utf-8", "replace")
-        if "<hierarchy" not in raw or "</hierarchy>" not in raw:
+        # exec-out does not allocate a terminal. Use a file on the disposable
+        # emulator so the XML is separate from UIAutomator's own messages.
+        path = "/data/local/tmp/quiz-screen.xml"
+        status = adb("shell", "uiautomator", "dump", path)
+        if b"dumped to" not in status:
+            print(status.decode("utf-8", "replace"), flush=True)
             time.sleep(1)
             continue
-        xml = raw[raw.index("<hierarchy"):raw.index("</hierarchy>") + len("</hierarchy>")]
+        xml = adb("exec-out", "cat", path)
         seen = []
         for node in ET.fromstring(xml).iter("node"):
             attrs = node.attrib
@@ -37,6 +42,7 @@ def find(label, timeout=35):
                 if right > left and bottom > top:
                     print("Found", label, attrs["bounds"], flush=True)
                     return (left + right) // 2, (top + bottom) // 2
+        print("Waiting for", label, seen[:8], flush=True)
         time.sleep(1)
     raise AssertionError(f"Missing {label}. Visible controls: {seen[:35]}")
 
@@ -52,8 +58,8 @@ def back():
 def main():
     if adb("shell", "getprop", "ro.kernel.qemu").strip() != b"1":
         raise RuntimeError("This test requires a disposable emulator")
-    adb("install", "-r", os.environ["APK"])
-    adb("shell", "am", "start", "-W", "-n", "com.xidian.examquiz/.MainActivity")
+    print(adb("install", "-r", os.environ["APK"]).decode(), flush=True)
+    print(adb("shell", "am", "start", "-W", "-n", "com.xidian.examquiz/.MainActivity").decode(), flush=True)
     find("财务会计", 75)
     capture("01-courses")
     tap("财务会计")
@@ -83,6 +89,8 @@ if __name__ == "__main__":
     try:
         main()
     except Exception:
-        capture("failure")
-        print(adb("logcat", "-d", "-t", "80").decode("utf-8", "replace"))
+        with suppress(subprocess.SubprocessError):
+            capture("failure")
+        with suppress(subprocess.SubprocessError):
+            print(adb("logcat", "-d", "-t", "120").decode("utf-8", "replace"))
         raise

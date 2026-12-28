@@ -65,7 +65,10 @@ jobs:
       # Opt in when testing native changes, so question-only updates stay fast.
       - name: Allow this runner to use the virtual device
         if: env.TEST_APK == 'true'
-        run: sudo chown "$(id -u)" /dev/kvm
+        run: |
+          (cd android && ./gradlew --stop)
+          sudo chown "$(id -u)" /dev/kvm
+          free -h
       - name: Test the installed app with Android system Back
         if: env.TEST_APK == 'true'
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
@@ -73,7 +76,9 @@ jobs:
           api-level: 34
           arch: x86_64
           target: google_apis
-          profile: pixel_6
+          profile: pixel_2
+          ram-size: 2048M
+          emulator-options: -no-window -noaudio -no-boot-anim -no-snapshot -gpu swiftshader -feature -Vulkan -camera-back none -camera-front none
           disable-animations: true
           script: python3 tests/android_smoke.py
       - name: Save emulator screenshots
