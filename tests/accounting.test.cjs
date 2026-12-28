@@ -8,7 +8,7 @@ const source = ['accounting_practice.js', 'accounting.js']
   .map(file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8')).join('\n');
 const fa = vm.runInNewContext(source + '\nFA_COURSE');
 
-test('five English-only tests, each with 5 MCQs and 10 true/false items', () => {
+test('five Chinese Module 4 timed quizzes, each with 5 MCQs and 10 true/false items', () => {
   assert.equal(fa.quizPapers.length, 5);
   assert.equal(fa.quizQuestions.length, 75);
   assert.equal(new Set(fa.quizQuestions.map(q => q.stem)).size, 75);
@@ -19,34 +19,38 @@ test('five English-only tests, each with 5 MCQs and 10 true/false items', () => 
       assert.equal(q.topic, '04');
       assert.equal(q.type, i < 5 ? 'single' : 'judge');
       assert.equal(q.options.length, i < 5 ? 4 : 2);
-      assert.doesNotMatch(JSON.stringify(q), /\p{Script=Han}/u);
+      assert.match(q.stem, /\p{Script=Han}/u);
     });
   }
 });
 
-test('all questions have distinct IDs and valid answers, and preserve the original paper pools', () => {
+test('all questions have distinct IDs and valid answers, and 3 final mock papers match 10+15+5 blueprint', () => {
   const all = [...fa.questions, ...fa.quizQuestions];
-  assert.equal(fa.questions.length, 182);
+  assert.equal(fa.questions.length, 227);
   assert.equal(new Set(all.map(q => q.id)).size, all.length);
   for (const q of all) {
     assert.ok(q.stem && q.explain && q.source, q.id);
     assert.ok(q.options ? q.options[q.answer] : q.modelAnswer, q.id);
     assert.ok(fa.topics.some(t => t.id === q.topic));
   }
-  for (const [papers, bank] of [[fa.examPapers, fa.questions.filter(q => !q.section)], [fa.quizPapers, fa.quizQuestions]]) {
-    const ids = papers.flatMap(p => [...p.questionIds]);
-    assert.equal(ids.length, bank.length);
-    assert.deepEqual(new Set(ids), new Set(bank.map(q => q.id)));
-  }
   assert.equal(fa.examPapers.length, 3);
   for (const paper of fa.examPapers) {
-    const questions = fa.questions.filter(q => paper.questionIds.includes(q.id));
-    assert.equal(new Set(questions.map(q => q.type)).size, 6);
-    assert.equal(new Set(questions.map(q => q.topic)).size, 5);
+    const qs = paper.questionIds.map(id => fa.questions.find(q => q.id === id));
+    assert.equal(qs.length, 30);
+    assert.equal(qs.filter(q => q.type === 'single').length, 10);
+    assert.equal(qs.filter(q => q.type === 'fill').length, 15);
+    assert.equal(qs.filter(q => q.type === 'big').length, 5);
+    // Ensure all 10 single-choice and 5 big questions in each paper are distinct
+    assert.equal(new Set(paper.questionIds).size, 30);
   }
+  // All 30 single-choice and all 15 big questions are distributed across the 3 mock finals
+  const usedSingles = new Set(fa.examPapers.flatMap(p => p.questionIds.filter(id => id.startsWith('fa_single_'))));
+  const usedBigs = new Set(fa.examPapers.flatMap(p => p.questionIds.filter(id => id.startsWith('fa_big_'))));
+  assert.equal(usedSingles.size, 30);
+  assert.equal(usedBigs.size, 15);
 });
 
-test('new chapter exercises are self-contained and include the original explanations', () => {
+test('chapter worked examples and follow-ups remain intact and valid', () => {
   const practice = fa.questions.filter(q => q.section);
   assert.equal(practice.length, 112);
   assert.equal(new Set(practice.map(q => q.stem)).size, 112);

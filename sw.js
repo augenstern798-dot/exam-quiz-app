@@ -1,5 +1,5 @@
-// 期末全科刷题宝 Service Worker（v8：数据库与财务会计）
-const CACHE_NAME = "exam-quiz-pwa-v8";
+// 期末全科刷题宝 Service Worker（v9：全中文财会期末考纲与 65 分大题专练）
+const CACHE_NAME = "exam-quiz-pwa-v9";
 const ASSETS = [
   "./",
   "./index.html",

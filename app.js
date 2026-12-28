@@ -8,7 +8,9 @@
     worked: { label: "例题精讲", short: "例题精讲" },
     followup: { label: "变式追问", short: "变式追问" },
     single: { label: "选择题", short: "单选" },
+    fill: { label: "填空题", short: "填空" },
     judge: { label: "判断题", short: "判断" },
+    big: { label: "计算分录大题", short: "大题(65分)" },
     journal: { label: "会计分录", short: "分录" },
     calc: { label: "计算题", short: "计算" },
     case: { label: "综合案例", short: "案例" },
@@ -136,9 +138,9 @@
   function renderExplanation(q) {
     if (!q.section) return `<div style="margin-top:10px;"><strong>解析：</strong>${escapeHtml(q.explain)}</div>`;
     return `<div class="worked-solution">
-      <strong>逐步解析 · Walkthrough</strong>
+      <strong>逐步解析</strong>
       ${renderSolution(q.explain)}
-      ${q.related ? `<details><summary>回看本节例题 · Worked example ${escapeHtml(q.section)}</summary>
+      ${q.related ? `<details><summary>回看本节例题 ${escapeHtml(q.section)}</summary>
         ${renderSolution(q.related)}</details>` : ""}
     </div>`;
   }
@@ -331,13 +333,16 @@
       </div>
       ${activeCourse.id === "fa" ? `
         <div class="practice-links">
+          <button class="btn btn-primary" data-practice="big">🔥 65分主观大题 · 15 题</button>
+          <button class="btn" data-practice="fill">📝 高频填空 · 15 题</button>
+          <button class="btn" data-practice="single">单选专练 · 30 题</button>
           <button class="btn" data-practice="worked">例题精讲 · 42 题</button>
           <button class="btn" data-practice="followup">变式追问 · 70 题</button>
         </div>` : ""}
       ${activeCourse.quizPapers ? `
         <button class="card clickable quiz-entry" id="startQuizMode">
-          <span class="tag tag-type">Module 4 · Long-Term Debt</span>
-          <strong>第四章英文小测 →</strong>
+          <span class="tag tag-type">第 4 章 · 长期负债</span>
+          <strong>第四章专项计时小测（中文版） →</strong>
           <span class="muted">5 套独立卷 · 每套 5 道选择 + 10 道判断 · 已完成 ${activeCourse.quizPapers.filter(p => state.examHistory[p.id]).length}/5</span>
         </button>` : ""}
       <div class="section-title">按章节专题进入</div>
@@ -398,7 +403,9 @@
     // Subjective question (ra, sql, short, design)
     const isMono = q.type === "ra" || q.type === "sql";
     const textVal = rec.text || "";
-    const placeholder = q.section ? "先写出你的思路或计算过程，再提交核对。Try it before revealing the solution."
+    const placeholder = q.section ? "先写出你的思路或计算过程，再提交核对。"
+      : q.type === "fill" ? "在此填写空格答案..."
+      : q.type === "big" ? "在此写出完整计算过程与借贷会计分录（提交后对照标准答案与踩分点自评）..."
       : q.type === "ra" ? "在此输入你的关系代数表达式（如 π_{Sno}(σ_{Cno='2'}(SC))）..."
       : q.type === "sql" ? "在此编写 SQL 语句..."
       : q.type === "design" ? "在此写出关系模式、主码（加下划线说明）及外码..."
@@ -632,8 +639,8 @@
       }).join("");
       $app.innerHTML = `
         <div class="page-header">
-          <h1>${view === "quiz" ? "第四章英文小测 · Long-Term Debt" : "整套模考（6 大题型）"}</h1>
-          <p>${view === "quiz" ? "Choose one answer per question. Submit to view your score and explanations." : "交卷后客观题自动判分，主观题对照标准答案与踩分点自评。"}</p>
+          <h1>${view === "quiz" ? "第四章专项计时小测（中文版）" : "整套全真模考"}</h1>
+          <p>${view === "quiz" ? "每套 15 题限时自测，交卷后自动判分并查看逐题解析。" : "严格对照期末卷面结构：交卷后客观题自动判分，填空与主观大题对照标准答案与踩分点自评。"}</p>
         </div>
         <div class="grid-3">${cards}</div>
       `;
