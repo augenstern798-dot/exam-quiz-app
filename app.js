@@ -24,12 +24,14 @@
   const $nav = $("courseNav");
   const $title = $("headerTitle");
   const $theme = $("themeToggle");
+  const $webAction = $("webAction");
+  const offline = window.QuizOffline;
   // An installed v10 WebView may still have the old HTML while it receives the
   // new script. Load the matching document once, keeping the current hash.
   if (!$panel || !$("backBtn")) {
     const url = new URL(location.href);
     if (!url.searchParams.has("ui")) {
-      url.searchParams.set("ui", "12.1");
+      url.searchParams.set("ui", "13");
       location.replace(url);
     }
     return;
@@ -300,6 +302,23 @@
       ? "已暂停，剩余 " + clockText(leavingPaper.remaining) : "计时已结束，可以继续检查作答");
   }
 
+  const offlineLabels = {
+    checking: ["save", "准备离线题库", "正在保存题库和页面，请保持联网。"],
+    ready: ["cloud-check", "离线已就绪", "所有科目都已保存，断网也能练习、模考和查看解析。"],
+    failed: ["refresh", "离线未就绪", "有文件未能保存。请检查网络和设备剩余空间，然后重试。"],
+    unsupported: ["phone", "仅在线可用", "当前环境不支持离线存储，请使用新版 Safari 添加到主屏幕。"]
+  };
+
+  function renderWebAction() {
+    if (!$webAction || !offline?.mode) return;
+    $webAction.hidden = route.page !== "courses";
+    const install = offline.mode === "install";
+    const [symbol, label] = install ? ["share", "添加到主屏幕"] : offlineLabels[offline.state];
+    $webAction.dataset.state = install ? "install" : offline.state;
+    $webAction.innerHTML = icon(symbol) + label;
+    if ($panel.open && $panel.dataset.kind === "offline") openPanel("offline", false);
+  }
+
   function renderHeader() {
     const page = route.page;
     const focus = ["topic", "retry"].includes(page) || (page === "paper" && !session.submitted);
@@ -307,6 +326,7 @@
     const tabs = MAIN_TABS.includes(page);
     document.documentElement.setAttribute("data-screen", focus ? "answer" : atRoot ? "library" : tabs ? "course" : "review");
     $("brandMark").hidden = !atRoot;
+    renderWebAction();
     $("backBtn").hidden = atRoot;
     if (!atRoot) $("backBtn").setAttribute("aria-label", "返回" + LABELS[parent(route).page]);
     $theme.hidden = focus;
@@ -924,6 +944,34 @@
   }
 
   // ---------- Sheets and confirmations ----------
+  function installBody() {
+    return `<div class="panel-body web-guide">
+      <ol>
+        <li><strong>在 Safari 中点“共享” ${icon("share")}</strong><p>如果工具栏上没有共享图标，先点页面菜单再选“共享”。</p></li>
+        <li><strong>选择“添加到主屏幕”</strong><p>如果有“作为网页 App 打开”开关，请保持开启，再点“添加”。</p></li>
+        <li><strong>从主屏幕打开“期末刷题宝”</strong><p>首次打开请保持联网，等首页出现“离线已就绪”后再断网。</p></li>
+      </ol>
+      <p class="web-note">已有答题记录？先在当前首页备份，再从主屏幕打开应用恢复记录。</p>
+    </div><div class="panel-actions"><button class="btn primary" data-close>知道了</button></div>`;
+  }
+
+  function offlineBody() {
+    const [symbol, label, description] = offlineLabels[offline.state];
+    return `<div class="panel-body web-guide">
+      <div class="cache-summary" data-state="${offline.state}" role="status">
+        <strong>${icon(symbol)}${label}</strong><p>${description}</p>
+      </div>
+      ${offline.state === "ready" ? COURSES.map(c =>
+        `<div class="cached-course"><strong>${esc(c.title)}</strong>
+          <span>${c.questions.length} 题 · ${c.examPapers.length + (c.quizPapers?.length || 0)} 套卷</span></div>`
+      ).join("") : ""}
+      <p class="web-note">答题记录保存在这台设备上。清理网站数据或移除应用前，请先备份。</p>
+    </div><div class="panel-actions">
+      ${offline.state === "failed" ? '<button class="btn primary" id="retryOffline">重新保存</button>'
+        : '<button class="btn primary" data-close>知道了</button>'}
+    </div>`;
+  }
+
   // Reuse the displayed cells so identifiers, spaces and intentionally invalid
   // values stay exactly as shown in the case. Reading never alters the answer.
   let rowView;
@@ -1116,6 +1164,8 @@
   }
 
   function panelContent(key) {
+    if (key === "install") return ["添加到主屏幕", installBody()];
+    if (key === "offline") return ["离线刷题", offlineBody()];
     if (key === "rows") return ["逐条查看", `
       <dl id="rowData" class="panel-body" tabindex="0" aria-label="当前记录"></dl>
       <div class="panel-actions row-controls">
@@ -1144,6 +1194,7 @@
   // Forward navigation can revisit a sheet after a paper was submitted, or a
   // confirmation whose temporary state no longer exists. Never replay it.
   function restorePanel(key) {
+    if ((key === "install" || key === "offline") && key === offline?.mode) return openPanel(key, false);
     if (key === "backup" || key === "restore") return openPanel("backup", false);
     if ((key === "sheet" || key === "reset") && items?.length && !session?.submitted) return openPanel("sheet", false);
     if (key === "filter") return openPanel(key, false);
@@ -1240,6 +1291,7 @@
     }
     switch (btn.id) {
       case "prevRow": return displayRow(rowView.index - 1);
+      case "retryOffline": return offline.retry();
       case "nextRow": return displayRow(rowView.index + 1);
       case "copyBackup": return exportRecords(true);
       case "downloadBackup": return exportRecords(false);
@@ -1348,6 +1400,10 @@
   });
 
   $("backBtn").onclick = goBack;
+  if ($webAction && offline?.mode) {
+    $webAction.onclick = () => openPanel(offline.mode);
+    offline.onchange = renderWebAction;
+  }
   $("openSheet").onclick = () => openPanel("sheet");
   $theme.onclick = () => {
     theme = theme === "dark" ? "light" : "dark";

@@ -5,13 +5,15 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
   <title>期末刷题宝</title>
   <meta name="theme-color" content="#f6f8fd" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="format-detection" content="telephone=no" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <meta name="apple-mobile-web-app-title" content="期末刷题宝" />
   <link rel="manifest" href="manifest.json" />
   <link rel="preload" as="image" href="books.webp" />
   <link rel="icon" type="image/svg+xml" href="icon.svg" />
-  <link rel="apple-touch-icon" href="icon-192.png" />
+  <link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png" />
   <script>
     try {
       if (localStorage.getItem("xidian_db_quiz_theme_v2") === "dark") {
@@ -19,7 +21,7 @@
       }
     } catch {}
   </script>
-  <link rel="stylesheet" href="styles.css?v=12.1" />
+  <link rel="stylesheet" href="styles.css?v=13" />
 </head>
 <body>
   <header class="topbar">
@@ -30,6 +32,7 @@
       </button>
       <h1 id="headerTitle" tabindex="-1">期末刷题宝</h1>
       <div class="top-actions">
+        <button class="text-btn" id="webAction" aria-live="polite" hidden></button>
         <button class="icon-btn" id="themeToggle" aria-label="切换深色模式"></button>
         <button class="text-btn" id="openSheet" hidden>
           <svg class="icon" aria-hidden="true"><use href="ui.svg#grid"/></svg>答题卡
@@ -49,13 +52,7 @@
   <script src="bdg.js"></script>
   <script src="courses.js"></script>
   <script src="backup.js?v=12"></script>
-  <script src="app.js?v=12.1"></script>
-  <script>
-    if ("serviceWorker" in navigator) {
-      window.addEventListener("load", () => {
-        navigator.serviceWorker.register("./sw.js", {updateViaCache: "none"}).catch(() => {});
-      });
-    }
-  </script>
+  <script src="offline.js?v=13"></script>
+  <script src="app.js?v=13"></script>
 </body>
 </html>

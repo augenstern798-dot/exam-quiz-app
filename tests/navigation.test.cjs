@@ -13,7 +13,7 @@ const files = [...html.matchAll(/<script src="(.*?)"/g)].map(m => m[1].split("?"
 const script = new Script(files.map(read).join("\n"), { filename: "app-bundle.js" });
 const key = id => "xidian_personal_v6::" + id;
 
-function launch({ hash = "", storage = new Map(), native = true } = {}) {
+function launch({ hash = "", storage = new Map(), native = true, navigator } = {}) {
   const { document, Event } = parseHTML(html);
   const $ = selector => document.querySelector(selector);
   const panel = $("#panel");
@@ -48,10 +48,11 @@ function launch({ hash = "", storage = new Map(), native = true } = {}) {
     }
   };
   const window = {
-    history, scrollY: 0,
+    history, navigator, scrollY: 0,
     scrollTo({ top }) { this.scrollY = top; },
     addEventListener(event, fn) { handlers[event] = fn; },
     Capacitor: native ? {
+      isNativePlatform: () => true,
       isPluginAvailable: name => name === "App",
       Plugins: { App: {
         addListener(name, fn) { handlers[name] = fn; },
@@ -77,6 +78,7 @@ function launch({ hash = "", storage = new Map(), native = true } = {}) {
   }
   return {
     window, document, history, storage, panel, $, get,
+    load: () => handlers.load?.(),
     get page() { return history.state.route.page; },
     get minimized() { return minimized; },
     get timerCount() { return timers.size; },
@@ -103,6 +105,60 @@ function launch({ hash = "", storage = new Map(), native = true } = {}) {
     }
   };
 }
+
+test("Safari shows Home Screen instructions only on the library, never inside the APK", () => {
+  const navigator = { userAgent: "iPhone", standalone: false };
+  const app = launch({ native: false, navigator });
+  assert.match(app.get("#webAction").textContent, /添加到主屏幕/);
+  app.click("#webAction");
+  assert.match(app.panel.textContent, /离线已就绪/);
+  app.history.back();
+  assert.equal(app.panel.open, false);
+  app.click('[data-enter-course="fa"]');
+  assert.equal(app.get("#webAction").hidden, true);
+  assert.equal(launch({ navigator }).get("#webAction").hidden, true);
+  assert.equal(launch({ native: false, navigator: { userAgent: "Desktop" } }).get("#webAction").hidden, true);
+});
+
+test("Home Screen waits for a fresh cache check, offers a retry and lists the saved subjects", async () => {
+  const events = {};
+  let last;
+  const controller = { postMessage(message) { last = message; } };
+  const serviceWorker = {
+    controller, register: async () => ({}),
+    addEventListener(name, handler) { events[name] = handler; }
+  };
+  const app = launch({ native: false, navigator: { standalone: true, userAgent: "iPhone", serviceWorker } });
+  await app.load();
+  assert.equal(last.type, "quiz:check");
+  const reply = (ready, request = last.request) => events.message({
+    source: controller, data: { type: "quiz:status", request, ready }
+  });
+  app.click("#webAction");
+  assert.equal(app.$(".cached-course"), null);
+  const first = last.request;
+  reply(false);
+  assert.match(app.panel.textContent, /离线未就绪/);
+  app.click("#retryOffline");
+  reply(true, first);
+  assert.match(app.get("#webAction").textContent, /准备离线题库/);
+  reply(true);
+  assert.match(app.get("#webAction").textContent, /离线已就绪/);
+  assert.equal(app.panel.querySelectorAll(".cached-course").length, 3);
+  app.history.back();
+  assert.equal(app.panel.open, false);
+  assert.equal(app.history.length, 1);
+});
+
+test("When iOS blocks offline storage, the app still opens and never claims readiness", () => {
+  const app = launch({ native: false, navigator: {
+    standalone: true, userAgent: "iPhone",
+    get serviceWorker() { throw new Error("restricted"); }
+  } });
+  assert.match(app.get("#webAction").textContent, /仅在线可用/);
+  app.click('[data-enter-course="fa"]');
+  assert.equal(app.page, "home");
+});
 
 test("Back pops one real level, keeps the chapter/type list and scroll, and never steps through questions", () => {
   const app = launch();
