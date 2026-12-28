@@ -1,6 +1,6 @@
 {
   "name": "xidian-exam-quiz-app",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "private": true,
   "description": "期末全科刷题宝（多科目 + 独立错题本 + 手机自适应 + Capacitor APK）",
   "scripts": {

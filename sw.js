@@ -1,11 +1,11 @@
 // Network-first to preserve live updates from Pages. Only manage this app's files.
 const CACHE_PREFIX = "exam-quiz-pwa-v";
-const CACHE_NAME = CACHE_PREFIX + "11.1";
+const CACHE_NAME = CACHE_PREFIX + "12";
 const ASSETS = [
   "./", "./index.html", "./styles.css", "./app.js", "./backup.js",
   "./questions.js", "./questions_extra.js", "./accounting_practice.js",
   "./accounting.js", "./bdg.js", "./courses.js", "./manifest.json",
-  "./icon.svg", "./icon-192.png", "./icon-512.png", "./ui.svg", "./books.svg"
+  "./icon.svg", "./icon-192.png", "./icon-512.png", "./ui.svg", "./books.webp"
 ];
 const urls = new Set(ASSETS.map(file => new URL(file, self.registration.scope).href));
 

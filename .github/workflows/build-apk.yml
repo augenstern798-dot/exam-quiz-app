@@ -48,7 +48,7 @@ jobs:
           "$tools/apksigner" verify --verbose "$APK"
           "$tools/aapt" dump badging "$APK" | grep "package: name='com.xidian.examquiz'"
           unzip -p "$APK" assets/capacitor.plugins.json | grep 'com.capacitorjs.plugins.app.AppPlugin'
-          for file in index.html styles.css app.js backup.js ui.svg books.svg questions.js questions_extra.js accounting.js accounting_practice.js bdg.js courses.js sw.js
+          for file in index.html styles.css app.js backup.js ui.svg books.webp questions.js questions_extra.js accounting.js accounting_practice.js bdg.js courses.js sw.js
           do
             unzip -p "$APK" "assets/public/$file" | cmp - "$file"
           done
@@ -73,17 +73,22 @@ jobs:
         if: env.TEST_APK == 'true'
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
-          # 37.3.10 dropped the device mid-test on headless Linux. Keep the
-          # emulator and rendering backend fixed for reproducible captures.
+          # Keep graphics inside the AOSP guest. With host SwiftShader the
+          # emulator can disconnect while the WebView is drawing.
           emulator-build: 13610412 # 35.6.11
           api-level: 34
           arch: x86_64
-          target: google_apis
+          target: default
           profile: pixel_2
           ram-size: 3072M
-          emulator-options: -no-window -noaudio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -feature -Vulkan -camera-back none -camera-front none
+          emulator-options: -no-window -noaudio -no-boot-anim -no-snapshot -gpu guest -memory 3072 -feature -Vulkan -camera-back none -camera-front none
           disable-animations: true
           script: python3 tests/android_smoke.py
+      - name: Diagnose emulator shutdown
+        if: failure() && env.TEST_APK == 'true'
+        run: |
+          free -h
+          sudo dmesg | grep -Ei 'out of memory|killed process|qemu|segfault' | tail -15 || true
       - name: Save emulator screenshots
         if: always() && env.TEST_APK == 'true'
         uses: actions/upload-artifact@v7

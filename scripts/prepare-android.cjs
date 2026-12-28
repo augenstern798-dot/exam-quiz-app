@@ -13,7 +13,7 @@ const cap = command => execFileSync(process.execPath,
 
 fs.mkdirSync(www, { recursive: true });
 for (const file of fs.readdirSync(".")) {
-  if (/^(?:index\.html|manifest\.json|[\w-]+\.(?:js|css|svg|png))$/.test(file)) {
+  if (/^(?:index\.html|manifest\.json|[\w-]+\.(?:js|css|svg|png|webp))$/.test(file)) {
     fs.copyFileSync(file, path.join(www, file));
   }
 }

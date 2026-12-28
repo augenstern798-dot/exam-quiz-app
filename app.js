@@ -4,6 +4,8 @@
   // Keep the v6 keys so both installed WebViews and the PWA retain existing work.
   const DATA_PREFIX = "xidian_personal_v6::";
   const THEME_KEY = "xidian_db_quiz_theme_v2";
+  const FONT_KEY = "xidian_quiz_reading_size";
+  const FONT_SIZES = { normal: "标准", large: "大号", larger: "特大" };
   const TYPES = {
     single: "单选题", judge: "判断题", fill: "填空题", big: "计算分录大题",
     journal: "会计分录", calc: "计算题", case: "综合案例", ra: "关系代数",
@@ -27,7 +29,7 @@
   if (!$panel || !$("backBtn")) {
     const url = new URL(location.href);
     if (!url.searchParams.has("ui")) {
-      url.searchParams.set("ui", "11");
+      url.searchParams.set("ui", "12");
       location.replace(url);
     }
     return;
@@ -77,6 +79,9 @@
   let toastTimeout;
   let panelTrigger;
   let theme = read(THEME_KEY) === "dark" ? "dark" : "light";
+  let fontSize = read(FONT_KEY);
+  if (!Object.prototype.hasOwnProperty.call(FONT_SIZES, fontSize)) fontSize = "normal";
+  document.documentElement.setAttribute("data-reading-size", fontSize);
 
   function read(key) {
     try { return localStorage.getItem(key); } catch { return null; }
@@ -249,11 +254,16 @@
     }
   }
 
-  function startAt(target) {
-    // Incoming links need the same ancestors as tapping through the app.
+  function startAt(target, fromLibrary = false) {
+    // Incoming links and one-tap resume need the same ancestors as normal taps.
     const chain = [];
     for (let r = target; r; r = parent(r)) chain.unshift(r);
-    chain.forEach((r, i) => setEntry(r, i === 0));
+    if (fromLibrary) {
+      rememberScroll();
+      chain.shift();
+      if (target.page === "paper") chain[chain.length - 2].reveal = target.paper;
+    }
+    chain.forEach((r, i) => setEntry(r, !fromLibrary && i === 0));
     show(target);
   }
 
@@ -272,7 +282,7 @@
   }
 
   function show(next) {
-    const paused = !!session && !session.submitted;
+    const leavingPaper = session?.submitted ? null : session;
     pauseClock();
     route = next;
     course = courseById(next.course);
@@ -281,8 +291,13 @@
     if (route.page === "paper") setupPaper();
     render();
     window.scrollTo({ top: next.scroll || 0, behavior: "instant" });
+    if (next.reveal) {
+      $app.querySelector(`[data-paper="${next.reveal}"]`)?.closest(".paper-card").scrollIntoView({ block: "nearest" });
+      patchRoute({ reveal: undefined });
+    }
     $title.focus?.({ preventScroll: true });
-    if (paused && !session) notify("已暂停，返回选卷页可继续作答");
+    if (leavingPaper && !session) notify(leavingPaper.remaining
+      ? "已暂停，剩余 " + clockText(leavingPaper.remaining) : "计时已结束，可以继续检查作答");
   }
 
   function renderHeader() {
@@ -303,9 +318,15 @@
     $nav.hidden = !tabs;
     if (!tabs) return;
     const navIcons = { home: "book", exam: "papers", quiz: "quiz", mistakes: "mistakes" };
+    const indicator = key => {
+      if (key === "mistakes" && data.mistakes.length) return `<b>${data.mistakes.length}</b>`;
+      if (key !== "exam" && key !== "quiz") return "";
+      const paused = listOf(course, key).filter(p => data.sessions[p.id]?.submitted === false);
+      return paused.length ? `<span class="pause-dot"><span class="sr-only">有 ${paused.length} 套未交卷</span></span>` : "";
+    };
     $nav.innerHTML = MAIN_TABS.filter(key => key !== "quiz" || course.quizPapers).map(key =>
       `<button data-view="${key}" ${page === key ? 'aria-current="page"' : ""}>
-        <span class="nav-icon">${icon(navIcons[key])}${key === "mistakes" && data.mistakes.length ? `<b>${data.mistakes.length}</b>` : ""}</span>
+        <span class="nav-icon">${icon(navIcons[key])}${indicator(key)}</span>
         ${key === "home" ? "概览" : LABELS[key]}</button>`
     ).join("");
   }
@@ -318,8 +339,28 @@
   }
 
   // ---------- Course library and overview ----------
+  function latestActivity(c) {
+    const { last, sessions } = record(c.id);
+    let latest = last && {
+      at: last.at, index: last.index, title: "继续练习", detail: c.title,
+      route: { course: c.id, page: "topic", topic: last.topic, type: last.type, diff: last.diff }
+    };
+    for (const list of ["exam", "quiz"]) {
+      for (const p of listOf(c, list) || []) {
+        const saved = sessions[p.id];
+        if (!saved || saved.submitted || (latest && latest.at > (saved.at || 0))) continue;
+        latest = {
+          at: saved.at || 0, index: saved.index, title: list === "quiz" ? "继续小测" : "继续模考",
+          detail: c.title + " · " + p.title.split("｜")[0],
+          route: { course: c.id, page: "paper", list, paper: p.id }
+        };
+      }
+    }
+    return latest;
+  }
+
   function renderCourses() {
-    const all = COURSES.map(c => ({ c, s: stats(c), last: record(c.id).last }));
+    const all = COURSES.map(c => ({ c, s: stats(c), last: latestActivity(c) }));
     const sum = key => all.reduce((n, row) => n + row.s[key], 0);
     const done = sum("done"), total = sum("total");
     const latest = all.filter(row => row.last).sort((a, b) => b.last.at - a.last.at)[0];
@@ -341,11 +382,11 @@
           ${progress(done, total)}
           <div class="hero-note">已完成 ${sum("exams")} 套模考<span class="sep">·</span>${sum("quizzes")} 套小测</div>
         </div>
-        <img src="books.svg" alt="" width="212" height="170" />
+        <img src="books.webp" alt="" width="212" height="170" />
       </section>
       ${latest ? `<button class="resume surface" data-resume="${latest.c.id}">
-        <span class="resume-icon">${icon("play")}</span>
-        <span><strong>继续练习</strong><span class="muted">${esc(latest.c.title)} · 第 ${latest.last.index + 1} 题</span></span>
+        <span class="resume-icon">${icon(latest.last.route.page === "paper" ? "clock" : "play")}</span>
+        <span><strong>${latest.last.title} · 第 ${latest.last.index + 1} 题</strong><span class="muted">${esc(latest.last.detail)}</span></span>
         ${icon("right")}
       </button>` : ""}
       <div class="section-heading"><h2>我的科目</h2><span class="muted">共 ${all.length} 门</span></div>
@@ -410,14 +451,9 @@
   }
 
   function resumeFromLibrary(id) {
-    const last = record(id).last;
+    const last = latestActivity(courseById(id));
     if (!last) return go(homeOf(id));
-    rememberScroll();
-    const { topic, type, diff } = last;
-    const target = { course: id, page: "topic", topic, type, diff };
-    setEntry(parent(target));
-    setEntry(target);
-    show(target);
+    startAt(last.route, true);
   }
 
   function rememberPractice() {
@@ -628,7 +664,9 @@
       savePaper();
       const done = countDone();
       $("answeredCount").textContent = `已答 ${done} / ${items.length}`;
-      document.querySelector(".q-progress .track span").style.width = percent(done, items.length) + "%";
+      const bar = document.querySelector(".q-progress .track span");
+      bar.style.width = percent(done, items.length) + "%";
+      bar.style.minWidth = done ? "4px" : "0";
     } else {
       practiceRecord()[current.id] = isSubjective(current)
         ? { text: value, submitted: false } : { choice: value, submitted: false };
@@ -768,6 +806,7 @@
     session = data.sessions[paper.id];
     session.index = Math.min(session.index, paperQuestions.length - 1);
     if (!session.submitted) {
+      session.at = Date.now();
       save();
       resumeClock();
     }
@@ -775,6 +814,7 @@
 
   function savePaper() {
     if (timer) session.remaining = Math.max(0, deadline - Date.now());
+    session.at = Date.now();
     save();
   }
 
@@ -978,32 +1018,58 @@
     go({ ...route, ...draft, index: undefined, scroll: 0 }, true);
   }
 
+  function sheetStatus(q) {
+    if (session) return answered(session.answers[q.id]) ? "answered" : "blank";
+    const rec = practiceRecord()[q.id];
+    if (!rec?.submitted) return answered(rec?.choice ?? rec?.text) ? "draft" : "blank";
+    const ok = grade(q, rec);
+    return ok === null ? "answered" : ok ? "ok" : "bad";
+  }
+
+  function filterSheet(filter) {
+    $panel.querySelectorAll("[data-status]").forEach(btn => {
+      btn.setAttribute("aria-pressed", String(filter === btn.dataset.status));
+    });
+    $panel.querySelectorAll("[data-jump]").forEach(btn => {
+      btn.hidden = filter !== "all" && !btn.classList.contains(filter);
+    });
+    $panel.querySelector(".panel-body").scrollTop = 0;
+  }
+
   function sheetBody() {
-    const exam = !!session;
-    const labels = exam ? { answered: "已答", blank: "未答" }
-      : { ok: "正确", bad: "错误", answered: "待自评", blank: "未答" };
-    return `<div class="legend">${Object.entries(labels).map(([k, label]) =>
-      `<span class="${k}">${label}</span>`).join("")}</div>
-      <div class="panel-body"><div class="sheet-grid">${items.map((q, index) => {
-        const rec = exam ? null : practiceRecord()[q.id];
-        const ok = grade(q, rec);
-        const status = exam ? (answered(session.answers[q.id]) ? "answered" : "blank")
-          : ok === true ? "ok" : ok === false ? "bad" : rec?.submitted ? "answered" : "blank";
+    const labels = session ? { all: "全部", blank: "未答", answered: "已答" }
+      : { all: "全部", blank: "未答", draft: "草稿", bad: "错误", answered: "待自评", ok: "正确" };
+    const counts = { all: items.length };
+    const numbers = items.map((q, index) => {
+        const status = sheetStatus(q);
+        counts[status] = (counts[status] || 0) + 1;
         return `<button class="sheet-num ${status}" data-jump="${index}"
           aria-label="第 ${index + 1} 题，${labels[status]}" ${q === current ? 'aria-current="step"' : ""}>${index + 1}</button>`;
-      }).join("")}</div></div>
+    }).join("");
+    const sizes = Object.entries(FONT_SIZES).map(([key, label]) =>
+      `<button data-size="${key}" aria-pressed="${key === fontSize}">${label}</button>`).join("");
+    return `<div class="reading-size" id="sizeChoices" hidden>
+        题目字号<div class="segments" role="group" aria-label="题目字号">${sizes}</div>
+      </div>
+      <div class="legend" role="group" aria-label="按作答状态筛选">
+        ${Object.entries(labels).filter(([k]) => !["draft", "answered"].includes(k) || session || counts[k])
+          .map(([k, label]) => `<button class="${k}" data-status="${k}" aria-pressed="${k === "all"}"
+            ${counts[k] ? "" : "disabled"}>${label}<strong>${counts[k] || 0}</strong></button>`).join("")}
+      </div>
+      <div class="panel-body"><div class="sheet-grid">${numbers}</div></div>
       <div class="panel-actions">
         ${route.page === "topic" ? `<button class="text-btn danger" id="resetTopic">${icon("refresh")}重置本组记录</button>` : ""}
-        ${exam ? `<button class="text-btn danger" id="restartPaper">${icon("refresh")}重新作答</button>
+        ${session ? `<button class="text-btn danger" id="restartPaper">${icon("refresh")}重新作答</button>
           <button class="btn primary" id="submitExamSide">交卷</button>` : '<button class="btn secondary" data-close>继续练习</button>'}
       </div>`;
   }
 
-  function confirmBody(description, label, danger = false) {
+  function confirmBody(description, label, danger = false, reviewBlanks = false) {
     return `<p class="panel-body">${esc(description)}</p>
       <div class="panel-actions">
-        <button class="btn secondary" data-close>取消</button>
-        <button class="btn ${danger ? "destructive" : "primary"}" id="confirmAction">${label}</button>
+        ${reviewBlanks ? '<button class="btn primary" id="checkBlanks">检查未答题</button>'
+          : '<button class="btn secondary" data-close>取消</button>'}
+        <button class="btn ${danger ? "destructive" : reviewBlanks ? "secondary" : "primary"}" id="confirmAction">${label}</button>
       </div>`;
   }
 
@@ -1016,7 +1082,7 @@
     if (key === "submit") {
       const left = items.length - countDone();
       return [left ? `还有 ${left} 题未作答` : "确认交卷？",
-        confirmBody("交卷后将显示答案与解析，本次作答将无法修改。", "确认交卷")];
+        confirmBody("交卷后将显示答案与解析，本次作答将无法修改。", "确认交卷", false, left > 0)];
     }
     if (key === "reset") return ["重置本组练习？",
       confirmBody(`将清除当前筛选范围内 ${items.length} 道题的答案和草稿。错题本和模考记录会保留。`, "重置记录", true)];
@@ -1046,7 +1112,8 @@
     $panel.dataset.kind = key;
     $panel.innerHTML = `
       <div class="panel-head"><h2 id="panelTitle">${title}</h2>
-        ${key === "sheet" ? `<button class="icon-btn" id="sheetTheme" aria-label="${$theme.title}">${$theme.innerHTML}</button>` : ""}
+        ${key === "sheet" ? `<button class="icon-btn" id="sheetSize" aria-label="调整题目字号" aria-controls="sizeChoices" aria-expanded="false">字号</button>
+          <button class="icon-btn" id="sheetTheme" aria-label="${$theme.title}">${$theme.innerHTML}</button>` : ""}
         <button class="icon-btn" data-close aria-label="关闭">${icon("close")}</button>
       </div>${body}`;
     if (!$panel.open) $panel.showModal();
@@ -1108,6 +1175,15 @@
     const attrs = btn.dataset;
     if ("close" in attrs) return closePanel();
     if ("jump" in attrs) return closePanel(() => goToQuestion(Number(attrs.jump)));
+    if (attrs.status) return filterSheet(attrs.status);
+    if (attrs.size) {
+      fontSize = attrs.size;
+      document.documentElement.setAttribute("data-reading-size", fontSize);
+      write(FONT_KEY, fontSize);
+      $panel.querySelectorAll("[data-size]").forEach(b =>
+        b.setAttribute("aria-pressed", String(b.dataset.size === fontSize)));
+      return;
+    }
     if (attrs.filter) {
       draft[attrs.filter] = attrs.value;
       return updateFilters();
@@ -1116,6 +1192,13 @@
       case "copyBackup": return exportRecords(true);
       case "downloadBackup": return exportRecords(false);
       case "previewBackup": return previewBackup();
+      case "checkBlanks":
+        openPanel("sheet");
+        return filterSheet("blank");
+      case "sheetSize":
+        $("sizeChoices").hidden = !$("sizeChoices").hidden;
+        btn.setAttribute("aria-expanded", String(!$("sizeChoices").hidden));
+        return;
       case "sheetTheme":
         $theme.onclick();
         btn.innerHTML = $theme.innerHTML;

@@ -61,6 +61,7 @@ const QuizBackup = (() => {
         if (old && validIndex(old.index, total) && Number.isFinite(old.remaining)) {
           const session = { index: old.index, remaining: Math.max(0, Math.min(paper.minutes * 60000, old.remaining)),
             answers: {}, grades: {}, submitted: old.submitted === true };
+          if (Number.isFinite(old.at)) session.at = old.at;
           for (const q of questions) {
             const v = old.answers?.[q.id];
             if (validAnswer(v, q)) session.answers[q.id] = v;
