@@ -495,3 +495,60 @@ test("check unanswered items from submission, then jump to a blank without chang
   assert.equal(app.timerCount, 0);
   assert.equal(app.saved("fa").sessions.fa_final_1.submitted, false);
 });
+
+test("all case cells match the bank and Back closes the viewer regardless of how many rows were read", () => {
+  const app = launch({ hash: "#bdg-cases" });
+  const source = new Script(read("bdg.js") + '\nBDG_QUESTIONS.filter(q => q.type === "case").map(q => q.stem)').runInNewContext();
+  let values = 0, records = 0;
+  const text = el => el.textContent;
+  for (const [i, stem] of source.entries()) {
+    const raw = stem.split("\n").filter(line => line.startsWith("|"))
+      .filter((_, n) => n !== 1).map(line => line.split("|").slice(1, -1).map(s => s.trim()));
+    const rows = [...app.get(".q-stem table").querySelectorAll("tr")].map(row => [...row.children].map(text));
+    assert.deepEqual(rows, raw);
+    const head = rows.shift();
+    app.input("草稿 " + (i + 1));
+    app.click("[data-read-rows]");
+    assert.equal(app.panel.open, true);
+    assert.equal(app.get("#prevRow").disabled, true);
+    for (const [n, row] of rows.entries()) {
+      if (n) app.click("#nextRow");
+      assert.deepEqual([...app.get("#rowData").querySelectorAll("dt")].map(text), head);
+      assert.deepEqual([...app.get("#rowData").querySelectorAll("dd")].map(text), row);
+      values += row.length;
+      records++;
+    }
+    assert.equal(app.get("#nextRow").disabled, true);
+    app.click("#prevRow");
+    assert.deepEqual([...app.get("#rowData").querySelectorAll("dd")].map(text), rows.at(-2));
+    app.systemBack();
+    assert.equal(app.panel.open, false);
+    assert.equal(app.page, "topic");
+    assert.equal(app.get("#answerText").value, "草稿 " + (i + 1));
+    if (i < source.length - 1) app.click("#nextQ");
+  }
+  assert.equal(records, 46);
+  assert.equal(values, 430);
+  app.systemBack();
+  assert.equal(app.page, "home");
+});
+
+test("the last minute is visible and expiration never loses or silently submits an answer", () => {
+  const app = launch({ hash: "#bdg/quiz/bdg_quiz_1" });
+  app.click('[data-pick="1"]');
+  app.tick(540000);
+  assert.equal(app.get("#examTimer").textContent, "01:00");
+  assert.equal(app.get(".timer").dataset.urgent, "true");
+  app.tick(60100);
+  assert.equal(app.get("#examTimer").textContent, "计时结束");
+  assert.equal(app.timerCount, 0);
+  app.systemBack();
+  assert.match(app.get(".paused").textContent, /待交卷/);
+  app.click('[data-paper="bdg_quiz_1"]');
+  assert.equal(app.get(".option.selected").dataset.pick, "1");
+  assert.equal(app.get("#examTimer").textContent, "计时结束");
+  assert.equal(app.timerCount, 0);
+  app.click("#submitExamBtn");
+  app.click("#confirmAction");
+  assert.ok(app.$(".result-hero"));
+});

@@ -1,6 +1,6 @@
 // Network-first to preserve live updates from Pages. Only manage this app's files.
 const CACHE_PREFIX = "exam-quiz-pwa-v";
-const CACHE_NAME = CACHE_PREFIX + "12";
+const CACHE_NAME = CACHE_PREFIX + "12.1";
 const ASSETS = [
   "./", "./index.html", "./styles.css", "./app.js", "./backup.js",
   "./questions.js", "./questions_extra.js", "./accounting_practice.js",

@@ -29,7 +29,7 @@
   if (!$panel || !$("backBtn")) {
     const url = new URL(location.href);
     if (!url.searchParams.has("ui")) {
-      url.searchParams.set("ui", "12");
+      url.searchParams.set("ui", "12.1");
       location.replace(url);
     }
     return;
@@ -465,7 +465,7 @@
 
   // ---------- Question content shared by practice, retries and paper review ----------
   // Only format the small subset of markup used by the question banks.
-  function renderSolution(text) {
+  function renderSolution(text, stem = false) {
     const inline = value => esc(value).replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
       .replace(/&lt;u&gt;(.*?)&lt;\/u&gt;/g, "<u>$1</u>");
     const input = String(text || "");
@@ -474,11 +474,22 @@
       if (!block.startsWith("|")) return `<p>${inline(block)}</p>`;
       const rows = block.split("\n").map(line => line.slice(1, -1).split("|").map(s => inline(s.trim())));
       const [head, , ...body] = rows;
-      return `<div class="solution-table" tabindex="0" role="region" aria-label="表格，可横向滚动">
+      const tools = stem && head.length >= 5 && body.length
+        ? `<div class="table-tools"><span>${body.length} 条记录 · ${head.length} 列</span>
+          <button class="text-btn" data-read-rows>${icon("phone")}逐条查看</button></div>` : "";
+      return `<div class="table-block">${tools}<div class="solution-table" tabindex="0" role="region" aria-label="表格，可横向滚动">
         <table><thead><tr>${head.map(cell => `<th scope="col">${cell}</th>`).join("")}</tr></thead>
         <tbody>${body.map(row => `<tr>${row.map(cell => `<td>${cell}</td>`).join("")}</tr>`).join("")}</tbody></table>
-      </div><small class="scroll-tip">${icon("wide")}左右滑动查看完整表格</small>`;
+      </div><small class="scroll-tip">${icon("wide")}左右滑动查看完整表格</small></div>`;
     }).join("");
+  }
+
+  function questionStem(q, focusable = false) {
+    const long = q.stem.length > 110;
+    const title = long && q.stem.match(/^(【[^】\n]+】)\s*/);
+    const heading = title ? `<strong class="stem-heading">${esc(title[1])}</strong>` : "";
+    const text = title ? q.stem.slice(title[0].length) : q.stem;
+    return `<div class="q-stem${long ? " long" : ""}"${focusable ? ' tabindex="-1"' : ""}>${heading}${renderSolution(text, true)}</div>`;
   }
 
   function meta(q, index, total) {
@@ -550,7 +561,7 @@
   function questionHeader() {
     if (session) {
       return `<div class="context-line paper-status"><span class="ellipsis">${esc(paper.title.split("｜")[0])}</span>
-        <span class="timer">${icon("clock")}<span id="examTimer">${clockText(session.remaining)}</span></span></div>`;
+        <span class="timer" role="timer" data-urgent="${session.remaining <= 60000}">${icon("clock")}<span id="examTimer">${session.remaining ? clockText(session.remaining) : "计时结束"}</span></span></div>`;
     }
     if (route.page === "retry") {
       return `<div class="context-line"><span class="ellipsis">第 ${esc(current.topic)} 章 · ${esc(topicTitle(course, current.topic))}</span>
@@ -627,7 +638,7 @@
           </div>
           ${meta(q, index, items.length)}
           <h2 class="sr-only">第 ${index + 1} 题</h2>
-          <div class="q-stem" tabindex="-1">${renderSolution(q.stem)}</div>
+          ${questionStem(q, true)}
           ${input}
           ${submitted ? solution(q, record) : ""}
         </article>
@@ -778,12 +789,13 @@
         const count = p.questionIds.length;
         const n = saved ? p.questionIds.filter(qid => answered(saved.answers[qid])).length : 0;
         const score = result ? `上次客观题 ${result.objCorrect} / ${result.objTotal}` : "未作答";
-        const status = paused ? `已暂停 · 已答 ${n} / ${count}` : score;
+        const status = paused ? `${saved.remaining ? "已暂停" : "待交卷"} · 已答 ${n} / ${count}` : score;
+        const duration = paused ? (saved.remaining ? "剩余 " + clockText(saved.remaining) : "计时结束") : p.minutes + " 分钟";
         const [title, sub] = p.title.split("｜");
         return `<section class="paper-card surface ${paused ? "paused" : ""}">
           <div class="paper-kicker">
             <span class="tag">${esc(p.badge)}</span>
-            <span class="muted">${icon("clock")}${paused ? "剩余 " + clockText(saved.remaining) : p.minutes + " 分钟"}</span>
+            <span class="muted">${icon("clock")}${duration}</span>
           </div>
           <h3>${esc(title)}${sub ? `<span>${esc(sub)}</span>` : ""}</h3>
           <p class="muted">${esc(p.subtitle)}</p>
@@ -833,7 +845,13 @@
       const now = Date.now();
       session.remaining = Math.max(0, deadline - now);
       const time = $("examTimer");
-      if (time) time.textContent = clockText(session.remaining);
+      if (time) {
+        const next = session.remaining ? clockText(session.remaining) : "计时结束";
+        if (time.textContent !== next) time.textContent = next;
+        if (session.remaining <= 60000 && time.parentElement.dataset.urgent !== "true") {
+          time.parentElement.dataset.urgent = "true";
+        }
+      }
       if (!session.remaining) {
         pauseClock();
         notify("计时结束，请检查作答并交卷");
@@ -899,13 +917,37 @@
       ${shown.map(({ q, index, answer }) => `
         <article class="q-card surface" id="review-${q.id}">
           ${meta(q, index, rows.length)}
-          <div class="q-stem">${renderSolution(q.stem)}</div>
+          ${questionStem(q)}
           ${isSubjective(q) ? `<div class="your-answer"><strong>我的答案</strong>${esc(answer.text || "未作答")}</div>` : options(q, answer.choice, true)}
           ${solution(q, answer, true)}
         </article>`).join("") || `<p class="empty surface">${filter === "pending" ? "主观题已全部自评" : "目前没有错题"}</p>`}`;
   }
 
   // ---------- Sheets and confirmations ----------
+  // Reuse the displayed cells so identifiers, spaces and intentionally invalid
+  // values stay exactly as shown in the case. Reading never alters the answer.
+  let rowView;
+
+  function openRows(table) {
+    const [head, ...rows] = [...table.querySelectorAll("tr")].map(tr =>
+      [...tr.children].map(cell => cell.textContent));
+    rowView = { head, rows, index: 0 };
+    openPanel("rows");
+    displayRow(0);
+  }
+
+  function displayRow(index) {
+    const { rows, head } = rowView;
+    if (!rows[index]) return;
+    rowView.index = index;
+    $("rowPosition").textContent = `第 ${index + 1} / ${rows.length} 条`;
+    $("rowData").innerHTML = head.map((name, i) =>
+      `<div><dt>${esc(name)}</dt><dd>${esc(rows[index][i])}</dd></div>`).join("");
+    $("rowData").scrollTop = 0;
+    $("prevRow").disabled = index === 0;
+    $("nextRow").disabled = index === rows.length - 1;
+  }
+
   let transfer;
   function backupBody() {
     return `<div class="panel-body backup-body">
@@ -1041,10 +1083,10 @@
       : { all: "全部", blank: "未答", draft: "草稿", bad: "错误", answered: "待自评", ok: "正确" };
     const counts = { all: items.length };
     const numbers = items.map((q, index) => {
-        const status = sheetStatus(q);
-        counts[status] = (counts[status] || 0) + 1;
-        return `<button class="sheet-num ${status}" data-jump="${index}"
-          aria-label="第 ${index + 1} 题，${labels[status]}" ${q === current ? 'aria-current="step"' : ""}>${index + 1}</button>`;
+      const status = sheetStatus(q);
+      counts[status] = (counts[status] || 0) + 1;
+      return `<button class="sheet-num ${status}" data-jump="${index}"
+        aria-label="第 ${index + 1} 题，${labels[status]}" ${q === current ? 'aria-current="step"' : ""}>${index + 1}</button>`;
     }).join("");
     const sizes = Object.entries(FONT_SIZES).map(([key, label]) =>
       `<button data-size="${key}" aria-pressed="${key === fontSize}">${label}</button>`).join("");
@@ -1074,6 +1116,13 @@
   }
 
   function panelContent(key) {
+    if (key === "rows") return ["逐条查看", `
+      <dl id="rowData" class="panel-body" tabindex="0" aria-label="当前记录"></dl>
+      <div class="panel-actions row-controls">
+        <button class="btn secondary" id="prevRow">${icon("left")}上一条</button>
+        <span id="rowPosition" role="status"></span>
+        <button class="btn primary" id="nextRow">下一条${icon("right")}</button>
+      </div>`];
     if (key === "backup" || (key === "restore" && !transfer)) return ["备份与恢复", backupBody()];
     if (key === "restore") return ["确认恢复记录？",
       confirmBody(`将补充 ${transfer.output.size} 门科目的进度，包括 ${transfer.answers} 条作答、${transfer.mistakes} 道错题和 ${transfer.papers} 套试卷。本机已有作答不会被覆盖。`, "确认恢复")];
@@ -1135,6 +1184,7 @@
     panelTrigger?.focus?.({ preventScroll: true });
     if (run) action?.();
     transfer = null;
+    rowView = null;
   }
 
   function confirmPanel() {
@@ -1189,6 +1239,8 @@
       return updateFilters();
     }
     switch (btn.id) {
+      case "prevRow": return displayRow(rowView.index - 1);
+      case "nextRow": return displayRow(rowView.index + 1);
       case "copyBackup": return exportRecords(true);
       case "downloadBackup": return exportRecords(false);
       case "previewBackup": return previewBackup();
@@ -1241,6 +1293,7 @@
     const a = btn.dataset;
     if (a.enterCourse) return go(homeOf(a.enterCourse));
     if (a.resume) return resumeFromLibrary(a.resume);
+    if ("readRows" in a) return openRows(btn.closest(".table-block").querySelector("table"));
     if (a.group) {
       patchRoute({ group: a.group });
       renderHome();
