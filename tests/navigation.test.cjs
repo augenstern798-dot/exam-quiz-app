@@ -192,7 +192,8 @@ test("Back pops one real level, keeps the chapter/type list and scroll, and neve
 
 test("direct links create a parent even with no previous history, and sheets dismiss first", () => {
   for (const [hash, page] of [["#bdg-cases", "topic"], ["#fa-worked", "topic"],
-    ["#fa-followup", "topic"], ["#fa-module-4", "quiz"], ["#bdg-quiz", "quiz"]]) {
+    ["#fa-followup", "topic"], ["#fa-module-4", "quiz"], ["#bdg-quiz", "quiz"],
+    ["#db-ra-sql", "topic"], ["#db-quiz", "quiz"]]) {
     const app = launch({ hash, native: false });
     assert.equal(app.page, page);
     if (page === "topic") {
@@ -372,10 +373,10 @@ test("every paper opens, renders each unique question and returns to its own pap
       }
     }
   }
-  assert.equal(count, 16);
+  assert.equal(count, 25);
 });
 
-test("all 549 practice questions reveal clean explanations, including after moving by chapter", () => {
+test("all 864 practice questions reveal clean explanations, including after moving by chapter", () => {
   let count = 0;
   for (const id of ["db", "fa", "bdg"]) {
     const app = launch({ hash: "#" + id });
@@ -401,7 +402,7 @@ test("all 549 practice questions reveal clean explanations, including after movi
       assert.equal(app.page, "home");
     }
   }
-  assert.equal(count, 549);
+  assert.equal(count, 864);
 });
 
 test("transfer preview does not mutate local records and restore never overwrites a newer local answer", () => {

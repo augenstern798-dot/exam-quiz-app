@@ -113,6 +113,8 @@ test('full app script bundle loads cleanly with all 3 courses (db, fa, bdg) and 
   const courses = loadFiles([
     'questions.js',
     'questions_extra.js',
+    'db_mocks.js',
+    'db_ra_sql.js',
     'accounting_practice.js',
     'accounting.js',
     'bdg.js',
@@ -164,7 +166,7 @@ test('app.js renders BDG course cards, dirty-table HTML stems, and speed-drill q
         querySelectorAll: () => []
       }
     };
-    const files = ['questions.js', 'questions_extra.js', 'accounting_practice.js', 'accounting.js', 'bdg.js', 'courses.js', 'app.js'];
+    const files = ['questions.js', 'questions_extra.js', 'db_mocks.js', 'db_ra_sql.js', 'accounting_practice.js', 'accounting.js', 'bdg.js', 'courses.js', 'app.js'];
     const code = files.map(f => fs.readFileSync(path.join(rootDir, f), 'utf8')).join('\n');
     vm.runInNewContext(code, sandbox);
     return elements;

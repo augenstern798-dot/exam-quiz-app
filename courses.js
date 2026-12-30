@@ -1,14 +1,29 @@
-// 合并 162 道客观题 + 42 道主观题（关系代数/SQL/简答/数据库设计）= 共 204 题
-const DB_ALL_QUESTIONS = [...QUESTIONS, ...EXTRA_QUESTIONS];
+// 合并原库 204 题（162 客观 + 42 主观）+ 5 套全新模拟卷 215 题 + 关系代数与 SQL 代码专题 100 题 = 共 519 题
+const DB_TOPICS = [
+  ...TOPICS,
+  {
+    id: "10",
+    title: "关系代数与 SQL 代码简答专题",
+    short: "关系代数与SQL专题",
+    desc: "100 道全类型实战大题：关系代数 50 题（8 大子类）+ SQL 代码编写 50 题（9 大子类）"
+  }
+];
 
-// 严格对齐期末 6 大题型结构的仿真整套试卷
-const DB_FULL_PAPERS = [
+const DB_ALL_QUESTIONS = [
+  ...QUESTIONS,
+  ...EXTRA_QUESTIONS,
+  ...DB_MOCK_QUESTIONS,
+  ...DB_RA_SQL_QUESTIONS
+];
+
+// 保留原有 3 套历史试卷（ID 稳定不破坏本机历史进度），置顶 5 套全新 43 题标准期末模拟卷
+const DB_LEGACY_PAPERS = [
   {
     id: "paper_real_1",
-    title: "全真模拟卷 A｜标准期末卷",
+    title: "经典模拟卷 A｜原库标准期末卷",
     subtitle: "43 题完整题型 · 选择 15 + 判断 15 + 关系代数 5 + SQL 5 + 简答 2 + 设计 1",
-    desc: "严格复刻你提供的期末 6 大题型结构：客观题交卷自动判分，主观题交卷后对照标准答案与踩分关键词自评。",
-    badge: "标准全真",
+    desc: "原基础题库精选组合卷：客观题交卷自动判分，主观题交卷后对照标准答案与踩分关键词自评。",
+    badge: "经典原卷",
     minutes: 90,
     questionIds: [
       // 选择 15
@@ -27,7 +42,7 @@ const DB_FULL_PAPERS = [
   },
   {
     id: "paper_real_2",
-    title: "全真模拟卷 B｜高频陷阱冲刺卷",
+    title: "经典模拟卷 B｜高频陷阱冲刺卷",
     subtitle: "25 题精选 · 覆盖全部 6 大题型易错点（建议 50 分钟）",
     desc: "专门针对最容易丢分的坑：集合差、除法、ON vs WHERE、双重 NOT EXISTS、授权链收回、STJ 范式与 1:n 主码下划线。",
     badge: "冲刺拔高",
@@ -65,16 +80,20 @@ const DB_FULL_PAPERS = [
   }
 ];
 
+const DB_FULL_PAPERS = [...DB_MOCK_PAPERS, ...DB_LEGACY_PAPERS];
+
 const COURSES = [
   {
     id: "db",
     icon: "DB",
     title: "数据库原理及应用",
-    subtitle: "经管院期末 · 6 大题型 · 01–09 章",
-    desc: "覆盖选择、判断、关系代数、SQL 编写、简答与数据库设计压轴题，共 204 题",
-    topics: TOPICS,
+    subtitle: "经管院期末 · 6 大题型 · 01–09 章 + 关系代数/SQL 专题",
+    desc: "含 5 套全新 43 题全真期末卷、100 道关系代数与 SQL 代码简答专题及全书基础题库，共 519 题",
+    topics: DB_TOPICS,
     questions: DB_ALL_QUESTIONS,
-    examPapers: DB_FULL_PAPERS
+    examPapers: DB_FULL_PAPERS,
+    quizMeta: { title: "关系代数 & SQL 代码专题特训" },
+    quizPapers: DB_RA_SQL_QUIZ_PAPERS
   },
   FA_COURSE,
   BDG_COURSE

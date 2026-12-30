@@ -189,7 +189,7 @@
     const aliases = {
       "#fa-module-4": "fa/quiz", "#fa-worked": "fa/topic/all/worked/all",
       "#fa-followup": "fa/topic/all/followup/all", "#bdg-cases": "bdg/topic/all/case/all",
-      "#bdg-quiz": "bdg/quiz"
+      "#bdg-quiz": "bdg/quiz", "#db-ra-sql": "db/topic/10/all/all", "#db-quiz": "db/quiz"
     };
     const [id, page, a, b, d] = (aliases[hash] || hash.slice(1)).split("/");
     const c = courseById(id);
@@ -808,7 +808,10 @@
         const paused = saved && !saved.submitted;
         const count = p.questionIds.length;
         const n = saved ? p.questionIds.filter(qid => answered(saved.answers[qid])).length : 0;
-        const score = result ? `上次客观题 ${result.objCorrect} / ${result.objTotal}` : "未作答";
+        const subDone = saved ? Object.keys(saved.grades || {}).length : 0;
+        const score = !result ? "未作答"
+          : result.objTotal ? `上次客观题 ${result.objCorrect} / ${result.objTotal}`
+          : `已交卷 · 自评 ${subDone} / ${result.subTotal}`;
         const status = paused ? `${saved.remaining ? "已暂停" : "待交卷"} · 已答 ${n} / ${count}` : score;
         const duration = paused ? (saved.remaining ? "剩余 " + clockText(saved.remaining) : "计时结束") : p.minutes + " 分钟";
         const [title, sub] = p.title.split("｜");
@@ -916,16 +919,18 @@
     const pending = rows.filter(row => row.ok === null);
     const filter = route.review || "all";
     const shown = filter === "wrong" ? wrong : filter === "pending" ? pending : rows;
+    const subGraded = score.subTotal - pending.length;
+    const subOk = rows.filter(row => isSubjective(row.q) && row.ok === true).length;
     const modes = [["all", "全部", rows], ["wrong", "错题", wrong]];
     if (score.subTotal) modes.push(["pending", "待自评", pending]);
     $app.innerHTML = `
       <div class="overview result-hero">
         <div class="hero-content">
           <h2>${esc(paper.title)}</h2>
-          <p>客观题答对 ${score.objCorrect} / ${score.objTotal} 题</p>
-          ${score.subTotal ? `<p>主观题已自评 ${score.subTotal - pending.length} / ${score.subTotal} 题</p>` : ""}
+          ${score.objTotal ? `<p>客观题答对 ${score.objCorrect} / ${score.objTotal} 题</p>` : `<p>专题代码/简答题共 ${score.subTotal} 题</p>`}
+          ${score.subTotal ? `<p>主观题已自评 ${subGraded} / ${score.subTotal} 题${!score.objTotal && subGraded ? `（掌握 ${subOk} 题）` : ""}</p>` : ""}
         </div>
-        ${ring(percent(score.objCorrect, score.objTotal), "客观正确率")}
+        ${score.objTotal ? ring(percent(score.objCorrect, score.objTotal), "客观正确率") : ring(percent(subGraded, score.subTotal), "自评进度")}
       </div>
       <div class="review-actions">
         <button class="btn secondary" id="backPapers">${icon("back")}返回选卷</button>
