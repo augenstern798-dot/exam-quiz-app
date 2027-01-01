@@ -96,5 +96,6 @@ const COURSES = [
     quizPapers: DB_RA_SQL_QUIZ_PAPERS
   },
   FA_COURSE,
-  BDG_COURSE
+  BDG_COURSE,
+  MARX_COURSE
 ];

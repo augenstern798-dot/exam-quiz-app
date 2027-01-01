@@ -19,6 +19,7 @@ const courses = loadFiles([
   'accounting_practice.js',
   'accounting.js',
   'bdg.js',
+  'marx.js',
   'courses.js'
 ], 'COURSES');
 

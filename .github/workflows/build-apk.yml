@@ -48,7 +48,7 @@ jobs:
           "$tools/apksigner" verify --verbose "$APK"
           "$tools/aapt" dump badging "$APK" | grep "package: name='com.xidian.examquiz'"
           unzip -p "$APK" assets/capacitor.plugins.json | grep 'com.capacitorjs.plugins.app.AppPlugin'
-          for file in index.html styles.css app.js backup.js ui.svg books.webp questions.js questions_extra.js db_mocks.js db_ra_sql.js accounting.js accounting_practice.js bdg.js courses.js sw.js
+          for file in index.html styles.css app.js backup.js ui.svg books.webp questions.js questions_extra.js db_mocks.js db_ra_sql.js accounting.js accounting_practice.js bdg.js marx.js courses.js sw.js
           do
             unzip -p "$APK" "assets/public/$file" | cmp - "$file"
           done

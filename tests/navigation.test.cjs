@@ -144,7 +144,7 @@ test("Home Screen waits for a fresh cache check, offers a retry and lists the sa
   assert.match(app.get("#webAction").textContent, /准备离线题库/);
   reply(true);
   assert.match(app.get("#webAction").textContent, /离线已就绪/);
-  assert.equal(app.panel.querySelectorAll(".cached-course").length, 3);
+  assert.equal(app.panel.querySelectorAll(".cached-course").length, 4);
   app.history.back();
   assert.equal(app.panel.open, false);
   assert.equal(app.history.length, 1);
@@ -193,7 +193,7 @@ test("Back pops one real level, keeps the chapter/type list and scroll, and neve
 test("direct links create a parent even with no previous history, and sheets dismiss first", () => {
   for (const [hash, page] of [["#bdg-cases", "topic"], ["#fa-worked", "topic"],
     ["#fa-followup", "topic"], ["#fa-module-4", "quiz"], ["#bdg-quiz", "quiz"],
-    ["#db-ra-sql", "topic"], ["#db-quiz", "quiz"]]) {
+    ["#db-ra-sql", "topic"], ["#db-quiz", "quiz"], ["#marx-recite", "recite"]]) {
     const app = launch({ hash, native: false });
     assert.equal(app.page, page);
     if (page === "topic") {
@@ -352,7 +352,7 @@ test("legacy records, ungraded subjective answers and dark mode survive migratio
 
 test("every paper opens, renders each unique question and returns to its own paper list", () => {
   let count = 0;
-  for (const id of ["db", "fa", "bdg"]) {
+  for (const id of ["db", "fa", "bdg", "marx"]) {
     const app = launch({ hash: "#" + id });
     for (const page of ["exam", "quiz"]) {
       if (!app.$(`[data-view="${page}"]`)) continue;
@@ -373,12 +373,12 @@ test("every paper opens, renders each unique question and returns to its own pap
       }
     }
   }
-  assert.equal(count, 25);
+  assert.equal(count, 30);
 });
 
-test("all 864 practice questions reveal clean explanations, including after moving by chapter", () => {
+test("all 1164 practice questions reveal clean explanations, including after moving by chapter", () => {
   let count = 0;
-  for (const id of ["db", "fa", "bdg"]) {
+  for (const id of ["db", "fa", "bdg", "marx"]) {
     const app = launch({ hash: "#" + id });
     const topics = [...app.document.querySelectorAll("[data-open-topic]")].map(b => b.dataset.openTopic);
     for (const topic of topics) {
@@ -402,7 +402,7 @@ test("all 864 practice questions reveal clean explanations, including after movi
       assert.equal(app.page, "home");
     }
   }
-  assert.equal(count, 864);
+  assert.equal(count, 1164);
 });
 
 test("transfer preview does not mutate local records and restore never overwrites a newer local answer", () => {
@@ -608,4 +608,100 @@ test("the last minute is visible and expiration never loses or silently submits 
   app.click("#submitExamBtn");
   app.click("#confirmAction");
   assert.ok(app.$(".result-hero"));
+});
+
+test("multi-choice toggles options, enforces strict all-or-nothing grading, highlights missed options, and backs up cleanly", () => {
+  const storage = new Map();
+  const app = launch({ hash: "#marx/topic/all/multi/all", storage });
+  assert.ok(app.$(".options.multi"));
+  assert.equal(app.get("#submitQ").disabled, true);
+  // Select and deselect option 0 -> submit must disable again
+  app.click('[data-pick="0"]');
+  assert.equal(app.get("#submitQ").disabled, false);
+  app.click('[data-pick="0"]');
+  assert.equal(app.get("#submitQ").disabled, true);
+  // Pick only 1 option on a multi-choice question -> strictly wrong, shows missed badge, adds to mistakes
+  app.click('[data-pick="0"]');
+  app.click("#submitQ");
+  assert.ok(app.$(".explain-box.bad"));
+  assert.ok(app.$(".option.missed"));
+  assert.equal(app.saved("marx").mistakes.length, 1);
+
+  // Redo and pick the exact correct answer -> passes and clears mistake
+  const firstMulti = new Script(read("marx.js") + '\nMARX_COURSE.questions.filter(q => q.type === "multi")[0]').runInNewContext();
+  app.click("#redoQ");
+  for (const idx of firstMulti.answer) app.click(`[data-pick="${idx}"]`);
+  app.click("#submitQ");
+  assert.ok(app.$(".explain-box.ok"));
+  assert.equal(app.saved("marx").mistakes.length, 0);
+
+  // Test backup/restore of multi-choice array answer and recited progress
+  const exported = new Script(read("marx.js") + "\n" + read("backup.js") + `
+    QuizBackup.create([MARX_COURSE], () => ({
+      answers: { ${JSON.stringify(firstMulti.id)}: { choice: ${JSON.stringify(firstMulti.answer)}, submitted: true } },
+      mistakes: [], examHistory: {}, sessions: {}, retry: {}, retryPosition: null, positions: {},
+      recited: { mx_r_01: true, unknown_r: true }, recitePositions: {}
+    }))
+  `).runInNewContext();
+  const fresh = launch({ native: false });
+  fresh.click("#backup");
+  fresh.get("#importText").value = exported;
+  fresh.click("#previewBackup");
+  fresh.click("#confirmAction");
+  assert.deepEqual(fresh.saved("marx").answers[firstMulti.id].choice, firstMulti.answer);
+  assert.equal(fresh.saved("marx").recited.mx_r_01, true);
+  assert.equal(fresh.saved("marx").recited.unknown_r, undefined);
+});
+
+test("Marxism subjective recitation renders bulleted key sentences without textareas, masks/reveals, persists mastery, and steps back cleanly", () => {
+  const storage = new Map();
+  const app = launch({ hash: "#marx", storage });
+  // Only Marxism shows the recite tab; db does not
+  assert.ok(app.$('[data-view="recite"]'));
+  app.click('[data-view="recite"]');
+  assert.equal(app.page, "recite");
+  assert.match(app.get(".recite-hero").textContent, /0 \/ 42 题/);
+  app.click('[data-recite-group="all"]');
+  assert.equal(app.page, "reciteCard");
+  assert.equal(app.$("#answerText"), null);
+  assert.ok(app.document.querySelectorAll(".recite-points li").length >= 3);
+
+  // Mask & reveal for active recall
+  app.click("#peekRecite");
+  assert.ok(app.$("#revealRecite"));
+  assert.equal(app.$(".recite-points"), null);
+  app.click("#revealRecite");
+  assert.ok(app.$(".recite-points"));
+
+  // Mark mastered & flip to next card (auto re-masked because reciteMask is on)
+  app.click("#toggleMastered");
+  assert.ok(app.$(".mastered-pill"));
+  assert.equal(app.saved("marx").recited.mx_r_01, true);
+  app.click("#nextRecite");
+  assert.equal(app.get(".q-index strong").textContent, "2");
+  assert.ok(app.$("#revealRecite"));
+  app.click("#toggleReciteMask");
+  assert.ok(app.$(".recite-points"));
+
+  // Open recitation sheet, filter, jump, and return cleanly
+  app.click("#openSheet");
+  assert.equal(app.panel.open, true);
+  app.click('[data-status="ok"]');
+  assert.equal(app.get('[data-jump="0"]').hidden, false);
+  assert.equal(app.get('[data-jump="1"]').hidden, true);
+  app.click('[data-jump="0"]');
+  assert.equal(app.get(".q-index strong").textContent, "1");
+
+  // Back pops cleanly: reciteCard -> recite -> home -> courses
+  app.systemBack();
+  assert.equal(app.page, "recite");
+  assert.match(app.get(".recite-hero").textContent, /1 \/ 42 题/);
+  app.systemBack();
+  assert.equal(app.page, "home");
+  app.systemBack();
+  assert.equal(app.page, "courses");
+
+  // Mastery persists on relaunch
+  const next = launch({ hash: "#marx/recite", storage });
+  assert.match(next.get(".recite-hero").textContent, /1 \/ 42 题/);
 });

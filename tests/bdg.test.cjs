@@ -109,7 +109,7 @@ test('2 timed speed-drill quizzes each have 15 unique objective MCQs', () => {
   }
 });
 
-test('full app script bundle loads cleanly with all 3 courses (db, fa, bdg) and valid SW/HTML references', () => {
+test('full app script bundle loads cleanly with all 4 courses (db, fa, bdg, marx) and valid SW/HTML references', () => {
   const courses = loadFiles([
     'questions.js',
     'questions_extra.js',
@@ -118,10 +118,11 @@ test('full app script bundle loads cleanly with all 3 courses (db, fa, bdg) and 
     'accounting_practice.js',
     'accounting.js',
     'bdg.js',
+    'marx.js',
     'courses.js'
   ], 'COURSES');
 
-  assert.deepEqual(Array.from(courses, c => c.id), ['db', 'fa', 'bdg']);
+  assert.deepEqual(Array.from(courses, c => c.id), ['db', 'fa', 'bdg', 'marx']);
 
   const allGlobalIds = courses.flatMap(c => [...c.questions, ...(c.quizQuestions || [])].map(q => q.id));
   assert.equal(new Set(allGlobalIds).size, allGlobalIds.length, 'Global question IDs must not collide across courses');
@@ -166,7 +167,7 @@ test('app.js renders BDG course cards, dirty-table HTML stems, and speed-drill q
         querySelectorAll: () => []
       }
     };
-    const files = ['questions.js', 'questions_extra.js', 'db_mocks.js', 'db_ra_sql.js', 'accounting_practice.js', 'accounting.js', 'bdg.js', 'courses.js', 'app.js'];
+    const files = ['questions.js', 'questions_extra.js', 'db_mocks.js', 'db_ra_sql.js', 'accounting_practice.js', 'accounting.js', 'bdg.js', 'marx.js', 'courses.js', 'app.js'];
     const code = files.map(f => fs.readFileSync(path.join(rootDir, f), 'utf8')).join('\n');
     vm.runInNewContext(code, sandbox);
     return elements;

@@ -7,15 +7,15 @@
   const FONT_KEY = "xidian_quiz_reading_size";
   const FONT_SIZES = { normal: "标准", large: "大号", larger: "特大" };
   const TYPES = {
-    single: "单选题", judge: "判断题", fill: "填空题", big: "计算分录大题",
+    single: "单选题", multi: "多选题", judge: "判断题", fill: "填空题", big: "计算分录大题",
     journal: "会计分录", calc: "计算题", case: "综合案例", ra: "关系代数",
     sql: "SQL 编写", short: "简答题", design: "数据库设计",
     worked: "例题精讲", followup: "变式追问"
   };
   const DIFF = { easy: "简单", medium: "中档", hard: "挑战" };
-  const LABELS = { courses: "科目列表", home: "科目概览", topic: "专题练习", exam: "整套模考",
-    quiz: "计时小测", mistakes: "错题本", retry: "错题重练", paper: "作答" };
-  const MAIN_TABS = ["home", "exam", "quiz", "mistakes"];
+  const LABELS = { courses: "科目列表", home: "科目概览", topic: "专题练习", recite: "主观背题",
+    reciteCard: "主观背题", exam: "整套模考", quiz: "计时小测", mistakes: "错题本", retry: "错题重练", paper: "作答" };
+  const MAIN_TABS = ["home", "recite", "exam", "quiz", "mistakes"];
   const ALL = { topic: "all", type: "all", diff: "all" };
   const ROOT = { page: "courses" };
   const $ = id => document.getElementById(id);
@@ -40,9 +40,20 @@
   const nativeApp = cap?.isPluginAvailable?.("App") ? cap.Plugins.App : null;
   const history = window.history;
   const courseById = id => COURSES.find(c => c.id === id);
-  const isSubjective = q => !["single", "judge"].includes(q.type);
+  const isMulti = q => q.type === "multi";
+  const isObjective = q => ["single", "judge", "multi"].includes(q.type);
+  const isSubjective = q => !isObjective(q);
   const isCode = q => ["sql", "ra"].includes(q.type);
-  const answered = value => typeof value === "number" || !!value?.trim();
+  const normChoice = (q, value) => isMulti(q)
+    ? (Array.isArray(value) ? [...new Set(value.filter(i => Number.isInteger(i) && i >= 0 && i < q.options.length))].sort((a, b) => a - b) : [])
+    : value;
+  const isMatch = (q, value) => {
+    if (!isMulti(q)) return value === q.answer;
+    const picked = normChoice(q, value);
+    const target = normChoice(q, q.answer);
+    return picked.length === target.length && picked.every((v, i) => v === target[i]);
+  };
+  const answered = value => Array.isArray(value) ? value.length > 0 : (typeof value === "number" || !!value?.trim?.());
   const esc = value => String(value ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;")
     .replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
   const icon = name => `<svg class="icon" aria-hidden="true"><use href="ui.svg#${name}"/></svg>`;
@@ -74,6 +85,10 @@
   let paperQuestions;
   let current;
   let items;
+  let reciteItems = [];
+  let reciteSessionKey = "";
+  let reciteMask = false;
+  let reciteRevealed = false;
   let timer;
   let deadline;
   let pendingBack = false;
@@ -124,6 +139,8 @@
       retry: source.retry || {},
       retryPosition: source.retryPosition || null,
       positions: source.positions || {},
+      recited: source.recited || {},
+      recitePositions: source.recitePositions || {},
       last: source.last || null
     };
     if (!raw && prior) write(DATA_PREFIX + id, JSON.stringify(result));
@@ -146,7 +163,7 @@
 
   function grade(q, answer) {
     if (!answer?.submitted) return null;
-    return isSubjective(q) ? (answer.selfOk ?? null) : answer.choice === q.answer;
+    return isSubjective(q) ? (answer.selfOk ?? null) : isMatch(q, answer.choice);
   }
 
   function stats(c) {
@@ -155,7 +172,10 @@
     const done = c.questions.filter(q => r.answers[q.id]?.submitted).length;
     const graded = c.questions.map(q => grade(q, r.answers[q.id])).filter(g => g !== null);
     const ok = graded.filter(Boolean).length;
+    const reciteTotal = (c.reciteItems || []).length;
+    const recited = (c.reciteItems || []).filter(item => r.recited?.[item.id]).length;
     return { total, done, ok, graded: graded.length, mistakes: r.mistakes.length,
+      reciteTotal, recited,
       exams: c.examPapers.filter(p => r.examHistory[p.id]).length,
       quizzes: (c.quizPapers || []).filter(p => r.examHistory[p.id]).length };
   }
@@ -182,6 +202,7 @@
     if (r.page === "home") return path;
     if (r.page === "paper") return path + "/" + r.list + "/" + r.paper;
     if (r.page === "topic") return path + "/topic/" + filterKey(r);
+    if (r.page === "reciteCard") return path + "/recite/" + (r.group || "all");
     return path + "/" + r.page;
   }
 
@@ -189,7 +210,8 @@
     const aliases = {
       "#fa-module-4": "fa/quiz", "#fa-worked": "fa/topic/all/worked/all",
       "#fa-followup": "fa/topic/all/followup/all", "#bdg-cases": "bdg/topic/all/case/all",
-      "#bdg-quiz": "bdg/quiz", "#db-ra-sql": "db/topic/10/all/all", "#db-quiz": "db/quiz"
+      "#bdg-quiz": "bdg/quiz", "#db-ra-sql": "db/topic/10/all/all", "#db-quiz": "db/quiz",
+      "#marx-recite": "marx/recite"
     };
     const [id, page, a, b, d] = (aliases[hash] || hash.slice(1)).split("/");
     const c = courseById(id);
@@ -200,6 +222,13 @@
       type: c.questions.some(q => q.type === b) ? b : "all",
       diff: Object.prototype.hasOwnProperty.call(DIFF, d) ? d : "all"
     };
+    if (page === "recite" && c.reciteItems?.length) {
+      if (a) {
+        const valid = a === "all" || a === "unmastered" || (c.reciteGroups || []).some(g => g.id === a);
+        return { course: id, page: "reciteCard", group: valid ? a : "all" };
+      }
+      return { course: id, page: "recite" };
+    }
     if (page === "exam" || (page === "quiz" && c.quizPapers)) {
       if (listOf(c, page).some(p => p.id === a)) return { course: id, page: "paper", list: page, paper: a };
       return { course: id, page };
@@ -212,6 +241,7 @@
     if (r.page === "courses") return null;
     if (r.page === "home") return ROOT;
     if (r.page === "paper") return { course: r.course, page: r.list };
+    if (r.page === "reciteCard") return r.fromHome ? homeOf(r.course) : { course: r.course, page: "recite" };
     if (r.page === "retry" || r.fromMistakes) return { course: r.course, page: "mistakes" };
     if (r.page === "topic" && r.type !== "all" && r.topic === "all") return { ...homeOf(r.course), group: "types" };
     return homeOf(r.course);
@@ -321,7 +351,7 @@
 
   function renderHeader() {
     const page = route.page;
-    const focus = ["topic", "retry"].includes(page) || (page === "paper" && !session.submitted);
+    const focus = ["topic", "retry", "reciteCard"].includes(page) || (page === "paper" && !session.submitted);
     const atRoot = !course;
     const tabs = MAIN_TABS.includes(page);
     document.documentElement.setAttribute("data-screen", focus ? "answer" : atRoot ? "library" : tabs ? "course" : "review");
@@ -331,29 +361,34 @@
     if (!atRoot) $("backBtn").setAttribute("aria-label", "返回" + LABELS[parent(route).page]);
     $theme.hidden = focus;
     $("openSheet").hidden = !focus;
+    $("openSheet").innerHTML = icon("grid") + (page === "reciteCard" ? "背题卡" : "答题卡");
     $title.textContent = atRoot ? "期末刷题宝"
       : page === "paper" ? (session.submitted ? "交卷复盘" : LABELS[route.list])
+      : page === "reciteCard" ? "主观背题"
       : page === "retry" ? "错题重练" : course.title;
     document.title = atRoot ? "期末刷题宝" : `${page === "home" ? "" : LABELS[page] + " · "}${course.title} · 期末刷题宝`;
     $nav.hidden = !tabs;
     if (!tabs) return;
-    const navIcons = { home: "book", exam: "papers", quiz: "quiz", mistakes: "mistakes" };
+    const navIcons = { home: "book", recite: "cards", exam: "papers", quiz: "quiz", mistakes: "mistakes" };
     const indicator = key => {
       if (key === "mistakes" && data.mistakes.length) return `<b>${data.mistakes.length}</b>`;
       if (key !== "exam" && key !== "quiz") return "";
       const paused = listOf(course, key).filter(p => data.sessions[p.id]?.submitted === false);
       return paused.length ? `<span class="pause-dot"><span class="sr-only">有 ${paused.length} 套未交卷</span></span>` : "";
     };
-    $nav.innerHTML = MAIN_TABS.filter(key => key !== "quiz" || course.quizPapers).map(key =>
+    $nav.innerHTML = MAIN_TABS.filter(key =>
+      (key !== "quiz" || course.quizPapers) && (key !== "recite" || course.reciteItems?.length)
+    ).map(key =>
       `<button data-view="${key}" ${page === key ? 'aria-current="page"' : ""}>
         <span class="nav-icon">${icon(navIcons[key])}${indicator(key)}</span>
-        ${key === "home" ? "概览" : LABELS[key]}</button>`
+        ${key === "home" ? "概览" : key === "recite" ? "背题" : LABELS[key]}</button>`
     ).join("");
   }
 
   function render() {
     renderHeader();
     const pages = { courses: renderCourses, home: renderHome, topic: renderPractice,
+      recite: renderReciteHome, reciteCard: renderReciteCard,
       exam: renderPapers, quiz: renderPapers, paper: renderPaper, mistakes: renderMistakes, retry: renderPractice };
     pages[route.page]();
   }
@@ -386,10 +421,10 @@
     const latest = all.filter(row => row.last).sort((a, b) => b.last.at - a.last.at)[0];
     const cards = all.map(({ c, s }) => `
       <button class="course-card surface" data-enter-course="${c.id}">
-        <span class="course-icon">${icon(["db", "fa", "bdg"].includes(c.id) ? c.id : "book")}</span>
+        <span class="course-icon">${icon(["db", "fa", "bdg", "marx"].includes(c.id) ? c.id : "book")}</span>
         <span class="course-text">
           <strong>${esc(c.title)}</strong>
-          <span class="muted">${c.topics.length} 章<span class="sep">·</span>${c.examPapers.length} 套模考${c.quizPapers ? `<span class="sep">·</span>${c.quizPapers.length} 套小测` : ""}</span>
+          <span class="muted">${c.topics.length} 章<span class="sep">·</span>${c.examPapers.length} 套模考${c.quizPapers ? `<span class="sep">·</span>${c.quizPapers.length} 套小测` : ""}${c.reciteItems?.length ? `<span class="sep">·</span>${c.reciteItems.length} 道背题` : ""}</span>
         </span>
         ${icon("right")}
         <span class="course-progress">${progress(s.done, s.total)}<span>已练 ${s.done} / ${s.total} 题</span></span>
@@ -454,6 +489,11 @@
         </div>
         ${ring(percent(s.done, s.total), "练习进度")}
       </section>
+      ${s.reciteTotal ? `<button class="recite-banner surface" data-open-recite="home">
+        <span class="resume-icon">${icon("cards")}</span>
+        <span><strong>主观题翻卡背诵 · 已背熟 ${s.recited} / ${s.reciteTotal} 题</strong><span class="muted">简答模板 + 材料分析核心句 · 逐卡速背</span></span>
+        ${icon("right")}
+      </button>` : ""}
       <div class="section-heading">
         <h2>专题练习</h2>
         <button class="text-btn" id="openFilters">${icon("filter")}自选练习</button>
@@ -525,6 +565,25 @@
   }
 
   function options(q, value, revealed = false) {
+    if (isMulti(q)) {
+      const picked = normChoice(q, value);
+      const right = new Set(q.answer);
+      const hint = revealed ? "" : '<div class="multi-hint">多选题 · 选出全部正确项（少选、多选或错选均不得分）</div>';
+      return `${hint}<div class="options multi">${q.options.map((label, i) => {
+        const chosen = picked.includes(i);
+        const isRight = right.has(i);
+        const status = revealed
+          ? (isRight ? (chosen ? "correct" : "missed") : (chosen ? "wrong" : ""))
+          : (chosen ? "selected" : "");
+        const note = status === "correct" ? "选对" : status === "missed" ? "漏选，正确答案" : status === "wrong" ? "错选" : "";
+        return `<button class="option ${status}" data-pick="${i}" aria-pressed="${chosen}" ${revealed ? "disabled" : ""}>
+          <span class="opt-key">${optionLetter(q, i)}</span>
+          <span class="opt-text">${esc(label)}</span>
+          ${status === "missed" ? '<span class="opt-badge">漏选</span>' : ""}
+          ${note ? `<span class="sr-only">${note}</span>${status === "missed" ? "" : icon(status === "wrong" ? "error" : "success")}` : ""}
+        </button>`;
+      }).join("")}</div>`;
+    }
     return `<div class="options">${q.options.map((label, i) => {
       const chosen = i === value;
       const status = revealed ? (i === q.answer ? "correct" : chosen ? "wrong" : "") : chosen ? "selected" : "";
@@ -553,8 +612,12 @@
     const ok = grade(q, answer);
     const objective = !isSubjective(q);
     const status = ok === null ? "" : ok ? "ok" : "bad";
-    const correct = !objective ? "" : q.type === "judge" ? q.options[q.answer] : optionLetter(q, q.answer);
-    const chosen = answer.choice == null ? "未作答" : "回答错误";
+    const correct = !objective ? ""
+      : isMulti(q) ? normChoice(q, q.answer).map(i => optionLetter(q, i)).join("")
+      : q.type === "judge" ? q.options[q.answer] : optionLetter(q, q.answer);
+    const picked = isMulti(q) ? normChoice(q, answer.choice) : answer.choice;
+    const chosen = !answered(picked) ? "未作答"
+      : isMulti(q) ? `回答错误（已选 ${picked.map(i => optionLetter(q, i)).join("")}）` : "回答错误";
     return `<section class="explain-box ${status}" tabindex="-1">
       ${objective ? `<div class="explain-title">${icon(ok ? "success" : "error")}
         ${ok ? "回答正确" : `${chosen}，正确答案为 ${esc(correct)}`}
@@ -647,7 +710,7 @@
         ? `<button class="btn secondary" id="removeMistake">${icon("check")}已掌握</button>`
         : `<button class="btn secondary" id="redoQ">${icon("refresh")}重做</button>`;
     } else {
-      action = `<button class="btn primary" id="submitQ" ${!isSubjective(q) && answer === undefined ? "disabled" : ""}>${isSubjective(q) ? "对照答案" : "提交本题"}</button>`;
+      action = `<button class="btn primary" id="submitQ" ${!isSubjective(q) && !answered(answer) ? "disabled" : ""}>${isSubjective(q) ? "对照答案" : "提交本题"}</button>`;
     }
     $app.innerHTML = `
       <div class="workspace">
@@ -702,7 +765,7 @@
       practiceRecord()[current.id] = isSubjective(current)
         ? { text: value, submitted: false } : { choice: value, submitted: false };
       save();
-      $("submitQ").disabled = false;
+      $("submitQ").disabled = !isSubjective(current) && !answered(value);
     }
   }
 
@@ -710,10 +773,10 @@
     const q = current;
     const answers = practiceRecord();
     const answer = answers[q.id] || {};
-    if (answer.submitted || (!isSubjective(q) && answer.choice === undefined)) return;
+    if (answer.submitted || (!isSubjective(q) && !answered(answer.choice))) return;
     answer.submitted = true;
     answers[q.id] = answer;
-    if (route.page === "topic" && !isSubjective(q)) markMistake(q.id, answer.choice !== q.answer);
+    if (route.page === "topic" && !isSubjective(q)) markMistake(q.id, !isMatch(q, answer.choice));
     save();
     renderQuestion();
     const feedback = document.querySelector(".explain-box");
@@ -749,6 +812,147 @@
     save();
     goToQuestion(0);
     notify("本组练习进度已重置");
+  }
+
+  // ---------- Subjective recitation cards ----------
+  function reciteGroupTitle(group) {
+    if (group === "unmastered") return "仅背未掌握";
+    if (group === "all") return "全部背题";
+    return (course.reciteGroups || []).find(g => g.id === group)?.title || "主观背题";
+  }
+
+  function recitePool(group) {
+    const all = course.reciteItems || [];
+    if (group === "all") return all;
+    if (group === "unmastered") return all.filter(item => !data.recited?.[item.id]);
+    return all.filter(item => item.group === group);
+  }
+
+  function renderReciteHome() {
+    reciteSessionKey = "";
+    const all = course.reciteItems || [];
+    const done = all.filter(item => data.recited?.[item.id]).length;
+    const unmastered = all.length - done;
+    const groups = (course.reciteGroups || []).map((g, i) => {
+      const list = all.filter(item => item.group === g.id);
+      const count = list.filter(item => data.recited?.[item.id]).length;
+      const complete = list.length > 0 && count === list.length;
+      const saved = data.recitePositions?.[g.id];
+      return `<button class="chapter" data-recite-group="${g.id}">
+        <span class="chapter-num ${complete ? "complete" : ""}">${complete ? icon("check") : String(i + 1).padStart(2, "0")}</span>
+        <span class="chapter-content">
+          <strong>${esc(g.title)}</strong>
+          <span class="chapter-progress">${progress(count, list.length)}已背熟 ${count} / ${list.length} 题</span>
+        </span>
+        ${saved && !complete ? '<span class="continue-label">继续</span>' : ""}${icon("right")}
+      </button>`;
+    }).join("");
+    $app.innerHTML = `
+      <section class="overview subject-hero recite-hero">
+        <div class="hero-content">
+          <div class="completed">已背熟 <strong>${done}</strong> / ${all.length} 题</div>
+          <div class="hero-note">逐题翻卡 · 只放得分核心句 · 支持遮罩默背</div>
+          <div class="hero-actions">
+            <button class="btn primary" data-recite-group="all">${data.recitePositions?.all ? "继续背题" : "开始背题"}${icon("arrow")}</button>
+            ${unmastered > 0 && done > 0 ? `<button class="btn secondary" data-recite-group="unmastered">只背未熟 (${unmastered})</button>` : ""}
+          </div>
+        </div>
+        ${ring(percent(done, all.length), "背诵进度")}
+      </section>
+      <div class="section-heading"><h2>按模块背诵</h2><span class="muted">共 ${all.length} 张卡</span></div>
+      <div class="surface chapters">${groups}</div>`;
+  }
+
+  function renderReciteCard() {
+    const group = route.group || "all";
+    const key = course.id + ":" + group;
+    if (reciteSessionKey !== key) {
+      reciteItems = recitePool(group);
+      reciteSessionKey = key;
+      reciteRevealed = false;
+    }
+    if (!reciteItems.length) {
+      $("openSheet").hidden = true;
+      $theme.hidden = false;
+      $app.innerHTML = emptyState("success", "已全部背熟", "当前范围内的背诵卡都已标为已背熟，可以重温全部卡片。", "openReciteAll", "重温全部背题");
+      return;
+    }
+    const prevId = data.recitePositions?.[group];
+    const savedIdx = reciteItems.findIndex(item => item.id === prevId);
+    const index = route.index ?? Math.max(0, savedIdx);
+    const safeIndex = Math.min(Math.max(0, index), reciteItems.length - 1);
+    if (safeIndex !== route.index) patchRoute({ index: safeIndex });
+    const item = reciteItems[safeIndex];
+    data.recitePositions[group] = item.id;
+    save();
+    const mastered = !!data.recited?.[item.id];
+    const masteredCount = reciteItems.filter(x => data.recited?.[x.id]).length;
+    const last = safeIndex === reciteItems.length - 1;
+    const hidden = reciteMask && !reciteRevealed;
+    $app.innerHTML = `
+      <div class="workspace">
+        <div class="context-line">
+          <span class="ellipsis">${esc(reciteGroupTitle(group))}</span>
+          <button class="text-btn" id="toggleReciteMask">${icon(reciteMask ? "eye" : "eye-off")}${reciteMask ? "关闭遮罩" : "遮罩默背"}</button>
+        </div>
+        <article class="q-card surface">
+          <div class="q-progress">
+            ${progress(masteredCount, reciteItems.length)}<span>已背熟 ${masteredCount} / ${reciteItems.length}</span>
+          </div>
+          <div class="q-meta">
+            <div class="q-index"><strong>${safeIndex + 1}</strong> / ${reciteItems.length}</div>
+            <span class="tag">${esc(item.tag || reciteGroupTitle(item.group))}</span>
+            ${mastered ? '<span class="tag mastered-pill">已背熟</span>' : ""}
+          </div>
+          <h2 class="sr-only">第 ${safeIndex + 1} 题</h2>
+          ${item.material ? `<div class="recite-material"><strong>材料摘要</strong>${esc(item.material)}</div>` : ""}
+          <div class="q-stem" tabindex="-1">${esc(item.stem)}</div>
+          <section class="recite-box">
+            <div class="recite-box-head">
+              <h3>必背核心句（${item.points.length} 条）</h3>
+              <button class="text-btn" id="peekRecite">${icon(hidden ? "eye" : "eye-off")}${hidden ? "显示答案" : "遮住答案"}</button>
+            </div>
+            ${hidden ? `<button class="recite-cover" id="revealRecite">${icon("eye")}点击此处核对必背核心句<span>共 ${item.points.length} 条得分点</span></button>`
+              : `<ol class="recite-points">${item.points.map((pt, i) => `<li><span class="recite-num">${i + 1}</span><span>${esc(pt)}</span></li>`).join("")}</ol>
+                ${item.source ? `<div class="source">出处 · ${esc(item.source)}</div>` : ""}`}
+          </section>
+        </article>
+        <div class="action-bar">
+          <div class="actions">
+            <button class="btn step" id="prevRecite" ${safeIndex === 0 ? "disabled" : ""}>${icon("left")}上一题</button>
+            <button class="btn ${mastered ? "mastered" : "primary"}" id="toggleMastered" aria-pressed="${mastered}">${icon("check")}${mastered ? "已背熟" : "标为已背熟"}</button>
+            <button class="btn ${last ? "primary" : "step"}" id="nextRecite">${last ? "完成" : `下一题${icon("right")}`}</button>
+          </div>
+        </div>
+      </div>`;
+  }
+
+  function goToRecite(index) {
+    if (index < 0 || index >= reciteItems.length) return;
+    reciteRevealed = false;
+    patchRoute({ index, scroll: 0 });
+    renderReciteCard();
+    window.scrollTo({ top: 0, behavior: "instant" });
+    document.querySelector(".q-stem")?.focus?.({ preventScroll: true });
+  }
+
+  function toggleMastered() {
+    const item = reciteItems[route.index || 0];
+    if (!item) return;
+    const next = !data.recited[item.id];
+    if (next) data.recited[item.id] = true;
+    else delete data.recited[item.id];
+    save();
+    renderReciteCard();
+    notify(next ? "已标为背熟" : "已取消背熟标记");
+  }
+
+  function resetReciteGroup() {
+    for (const item of reciteItems) delete data.recited[item.id];
+    delete data.recitePositions[route.group || "all"];
+    save();
+    goToRecite(0);
+    notify("本组背诵进度已重置");
   }
 
   // ---------- Mistake notebook ----------
@@ -897,7 +1101,7 @@
     pauseClock();
     session.submitted = true;
     const obj = paperQuestions.filter(q => !isSubjective(q));
-    const wrong = obj.filter(q => session.answers[q.id] !== q.answer);
+    const wrong = obj.filter(q => !isMatch(q, session.answers[q.id]));
     wrong.forEach(q => markMistake(q.id, true));
     data.examHistory[paper.id] = {
       objCorrect: obj.length - wrong.length, objTotal: obj.length, subTotal: paperQuestions.length - obj.length
@@ -968,7 +1172,7 @@
       </div>
       ${offline.state === "ready" ? COURSES.map(c =>
         `<div class="cached-course"><strong>${esc(c.title)}</strong>
-          <span>${c.questions.length} 题 · ${c.examPapers.length + (c.quizPapers?.length || 0)} 套卷</span></div>`
+          <span>${c.questions.length} 题${c.reciteItems?.length ? ` + ${c.reciteItems.length} 背题` : ""} · ${c.examPapers.length + (c.quizPapers?.length || 0)} 套卷</span></div>`
       ).join("") : ""}
       <p class="web-note">答题记录保存在这台设备上。清理网站数据或移除应用前，请先备份。</p>
     </div><div class="panel-actions">
@@ -1132,6 +1336,31 @@
   }
 
   function sheetBody() {
+    if (route.page === "reciteCard") {
+      const labels = { all: "全部", blank: "未背熟", ok: "已背熟" };
+      const counts = { all: reciteItems.length, blank: 0, ok: 0 };
+      const currentIdx = route.index || 0;
+      const numbers = reciteItems.map((item, index) => {
+        const status = data.recited?.[item.id] ? "ok" : "blank";
+        counts[status]++;
+        return `<button class="sheet-num ${status}" data-jump="${index}"
+          aria-label="第 ${index + 1} 题，${labels[status]}" ${index === currentIdx ? 'aria-current="step"' : ""}>${index + 1}</button>`;
+      }).join("");
+      const sizes = Object.entries(FONT_SIZES).map(([key, label]) =>
+        `<button data-size="${key}" aria-pressed="${key === fontSize}">${label}</button>`).join("");
+      return `<div class="reading-size" id="sizeChoices" hidden>
+          题目字号<div class="segments" role="group" aria-label="题目字号">${sizes}</div>
+        </div>
+        <div class="legend" role="group" aria-label="按背诵状态筛选">
+          ${Object.entries(labels).map(([k, label]) => `<button class="${k}" data-status="${k}" aria-pressed="${k === "all"}"
+            ${counts[k] ? "" : "disabled"}>${label}<strong>${counts[k] || 0}</strong></button>`).join("")}
+        </div>
+        <div class="panel-body"><div class="sheet-grid">${numbers}</div></div>
+        <div class="panel-actions">
+          <button class="text-btn danger" id="resetReciteBtn">${icon("refresh")}重置本组背诵</button>
+          <button class="btn secondary" data-close>继续背诵</button>
+        </div>`;
+    }
     const labels = session ? { all: "全部", blank: "未答", answered: "已答" }
       : { all: "全部", blank: "未答", draft: "草稿", bad: "错误", answered: "待自评", ok: "正确" };
     const counts = { all: items.length };
@@ -1182,7 +1411,15 @@
     if (key === "restore") return ["确认恢复记录？",
       confirmBody(`将补充 ${transfer.output.size} 门科目的进度，包括 ${transfer.answers} 条作答、${transfer.mistakes} 道错题和 ${transfer.papers} 套试卷。本机已有作答不会被覆盖。`, "确认恢复")];
     if (key === "filter") return ["自选练习", filterBody()];
-    if (key === "sheet") return [`答题卡 · ${countDone()} / ${items.length}`, sheetBody()];
+    if (key === "sheet") {
+      if (route.page === "reciteCard") {
+        const done = reciteItems.filter(item => data.recited?.[item.id]).length;
+        return [`背题卡 · 已背熟 ${done} / ${reciteItems.length}`, sheetBody()];
+      }
+      return [`答题卡 · ${countDone()} / ${items.length}`, sheetBody()];
+    }
+    if (key === "resetRecite") return ["重置本组背诵？",
+      confirmBody(`将清除当前模块 ${reciteItems.length} 张背题卡的「已背熟」标记。`, "重置背诵", true)];
     if (key === "submit") {
       const left = items.length - countDone();
       return [left ? `还有 ${left} 题未作答` : "确认交卷？",
@@ -1201,6 +1438,7 @@
   function restorePanel(key) {
     if ((key === "install" || key === "offline") && key === offline?.mode) return openPanel(key, false);
     if (key === "backup" || key === "restore") return openPanel("backup", false);
+    if ((key === "sheet" || key === "resetRecite") && route.page === "reciteCard" && reciteItems.length) return openPanel("sheet", false);
     if ((key === "sheet" || key === "reset") && items?.length && !session?.submitted) return openPanel("sheet", false);
     if (key === "filter") return openPanel(key, false);
     goBack();
@@ -1248,6 +1486,7 @@
       case "restore": return closePanel(restoreRecords);
       case "submit": return closePanel(submitExam);
       case "reset": return closePanel(resetGroup);
+      case "resetRecite": return closePanel(resetReciteGroup);
       case "clear": return closePanel(() => {
         data.mistakes = [];
         data.retry = {};
@@ -1280,7 +1519,7 @@
     if (!btn || btn.disabled) return;
     const attrs = btn.dataset;
     if ("close" in attrs) return closePanel();
-    if ("jump" in attrs) return closePanel(() => goToQuestion(Number(attrs.jump)));
+    if ("jump" in attrs) return closePanel(() => route.page === "reciteCard" ? goToRecite(Number(attrs.jump)) : goToQuestion(Number(attrs.jump)));
     if (attrs.status) return filterSheet(attrs.status);
     if (attrs.size) {
       fontSize = attrs.size;
@@ -1317,6 +1556,7 @@
       case "resetFilters": draft = { ...ALL }; return updateFilters();
       case "applyFilters": return closePanel(applyFilters);
       case "resetTopic": return openPanel("reset");
+      case "resetReciteBtn": return openPanel("resetRecite");
       case "submitExamSide": return openPanel("submit");
       case "confirmAction": return confirmPanel();
     }
@@ -1358,6 +1598,8 @@
       return;
     }
     if (a.openTopic) return openPractice({ topic: a.openTopic });
+    if (a.openRecite) return go({ course: course.id, page: "recite" });
+    if (a.reciteGroup) return go({ course: course.id, page: "reciteCard", group: a.reciteGroup });
     if (a.practice) return openPractice({ type: a.practice });
     if (a.paper) return go({ course: course.id, page: "paper", list: route.page, paper: a.paper });
     if (a.review) {
@@ -1368,11 +1610,23 @@
     }
     if ("retry" in a) return go({ course: course.id, page: "retry", index: Number(a.retry) });
     if ("pick" in a) {
-      editAnswer(Number(a.pick));
-      $app.querySelectorAll("[data-pick]").forEach(b => {
-        b.classList.toggle("selected", b === btn);
-        b.setAttribute("aria-pressed", String(b === btn));
-      });
+      const idx = Number(a.pick);
+      if (isMulti(current)) {
+        const prev = session ? session.answers[current.id] : practiceRecord()[current.id]?.choice;
+        const set = new Set(normChoice(current, prev));
+        if (set.has(idx)) set.delete(idx);
+        else set.add(idx);
+        const next = [...set].sort((x, y) => x - y);
+        editAnswer(next);
+        btn.classList.toggle("selected", set.has(idx));
+        btn.setAttribute("aria-pressed", String(set.has(idx)));
+      } else {
+        editAnswer(idx);
+        $app.querySelectorAll("[data-pick]").forEach(b => {
+          b.classList.toggle("selected", b === btn);
+          b.setAttribute("aria-pressed", String(b === btn));
+        });
+      }
       return;
     }
     if ("grade" in a) return selfGrade(a.qid, a.grade === "1");
@@ -1384,6 +1638,29 @@
       case "openFilters": return openPanel("filter");
       case "allFilters": draft = { ...ALL }; return applyFilters();
       case "practiceFromEmpty": return openPractice(ALL, true);
+      case "openReciteAll": return go({ course: course.id, page: "reciteCard", group: "all" }, true);
+      case "toggleReciteMask":
+        reciteMask = !reciteMask;
+        reciteRevealed = false;
+        return renderReciteCard();
+      case "peekRecite":
+        if (reciteMask && !reciteRevealed) {
+          reciteRevealed = true;
+        } else if (reciteMask && reciteRevealed) {
+          reciteRevealed = false;
+        } else {
+          reciteMask = true;
+          reciteRevealed = false;
+        }
+        return renderReciteCard();
+      case "revealRecite":
+        reciteRevealed = true;
+        return renderReciteCard();
+      case "toggleMastered": return toggleMastered();
+      case "prevRecite": return goToRecite((route.index || 0) - 1);
+      case "nextRecite":
+        if ((route.index || 0) < reciteItems.length - 1) return goToRecite((route.index || 0) + 1);
+        return goBack();
       case "startRetry": return go({ course: course.id, page: "retry" });
       case "clearMistakes": return openPanel("clear");
       case "removeMistake": return removeMistake();
