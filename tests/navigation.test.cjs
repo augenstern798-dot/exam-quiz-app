@@ -648,7 +648,7 @@ test("multi-choice toggles options, enforces strict all-or-nothing grading, high
   fresh.get("#importText").value = exported;
   fresh.click("#previewBackup");
   fresh.click("#confirmAction");
-  assert.deepEqual(fresh.saved("marx").answers[firstMulti.id].choice, firstMulti.answer);
+  assert.deepEqual(Array.from(fresh.saved("marx").answers[firstMulti.id].choice), Array.from(firstMulti.answer));
   assert.equal(fresh.saved("marx").recited.mx_r_01, true);
   assert.equal(fresh.saved("marx").recited.unknown_r, undefined);
 });

@@ -39,7 +39,7 @@ test('Marxism objective bank has 300 unique Chinese questions (180 single + 120 
     } else {
       assert.ok(Array.isArray(q.answer) && q.answer.length >= 2 && q.answer.length <= 4, q.id);
       const sorted = [...new Set(q.answer)].sort((a, b) => a - b);
-      assert.deepEqual(q.answer, sorted, q.id);
+      assert.deepEqual(Array.from(q.answer), sorted, q.id);
       assert.ok(q.answer.every(i => Number.isInteger(i) && i >= 0 && i < 4), q.id);
     }
   }
